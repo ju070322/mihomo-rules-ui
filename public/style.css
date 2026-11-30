@@ -327,6 +327,11 @@ a {
 
 /* ---------------- 主布局 ---------------- */
 
+/* 两侧都预留滚动条槽位：长页面出现/消失滚动条时内容不会左右跳动，同时保持居中 */
+html {
+  scrollbar-gutter: stable both-edges;
+}
+
 .layout {
   max-width: 1180px;
   margin: 0 auto;
@@ -1206,6 +1211,9 @@ body.modal-open {
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 10px;
+  /* 裁掉激活标签向下溢出的阴影，否则会在导航栏底部留下零星亮斑 */
+  overflow: hidden;
+  vertical-align: top;
 }
 
 .view-tab {
@@ -1238,7 +1246,7 @@ body.modal-open {
   color: #fff;
   background: linear-gradient(180deg, #4a8cf7, var(--accent-strong));
   border-color: rgba(59, 130, 246, 0.55);
-  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.2);
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.18);
 }
 
 .tab-count {
