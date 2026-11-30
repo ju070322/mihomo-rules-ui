@@ -377,12 +377,15 @@ function normalizeSubscriptionProvider(raw) {
 /** 用 GET /api/subscription（以及 PUT / refresh / import 返回的 state）覆盖订阅状态 */
 function applySubscriptionState(raw) {
   const d = raw && typeof raw === 'object' ? raw : {};
+  const interval = typeof d.interval === 'number' && d.interval >= 0 ? d.interval : 3600;
   state.subscription.status = {
     mode: d.mode === 'file' ? 'file' : 'http',
     urlMasked: typeof d.urlMasked === 'string' ? d.urlMasked : '',
     urlConfigured: !!d.urlConfigured,
     canRestoreUrl: !!d.canRestoreUrl,
-    interval: typeof d.interval === 'number' && d.interval > 0 ? d.interval : 3600,
+    interval: interval,
+    // 后端新字段 autoUpdate 优先；老响应/缺失时用 interval>0 推断
+    autoUpdate: typeof d.autoUpdate === 'boolean' ? d.autoUpdate : interval > 0,
     providers: Array.isArray(d.providers) ? d.providers.map(normalizeSubscriptionProvider) : [],
     providerError: typeof d.providerError === 'string' && d.providerError ? d.providerError : '',
     quota: normalizeSubscriptionQuota(d.quota),
@@ -839,7 +842,9 @@ function renderMainTable() {
   state.main.page = info.page;
   els.mainRulesBody.innerHTML = info.pageRules.map(mainRuleRowHtml).join('');
 
-  els.mainCount.textContent = '共 ' + (state.main.total || 0) + ' 条，筛选后 ' + info.filtered.length + ' 条';
+  els.mainStatTotal.textContent = String(state.main.total || 0);
+  els.mainStatFiltered.textContent = String(info.filtered.length);
+  els.mainStatPage.textContent = info.page + '/' + info.totalPages;
   els.mainPageIndicator.textContent = '第 ' + info.page + '/' + info.totalPages + ' 页';
   els.mainPrev.disabled = info.page <= 1;
   els.mainNext.disabled = info.page >= info.totalPages;
@@ -1041,7 +1046,9 @@ function renderSubscriptionStatus() {
 
   els.subUrlMasked.textContent = status.urlMasked || (status.urlConfigured ? '已配置（脱敏）' : '未配置');
   els.subUrlMasked.title = status.urlMasked || '';
-  els.subInterval.textContent = formatSubscriptionInterval(status.interval);
+  // 模式徽章仍表示 http/file；频率单独显示（interval=0 或 autoUpdate=false 即「从不」）
+  const autoOff = status.autoUpdate === false || status.interval === 0;
+  els.subInterval.textContent = autoOff ? '从不自动更新' : formatSubscriptionInterval(status.interval);
   els.subConfigPath.textContent = status.configPath || '—';
   els.subConfigPath.title = status.configPath || '';
 
@@ -1115,18 +1122,31 @@ function subscriptionProviderRowHtml(provider) {
     '</div>';
 }
 
-/** 更新间隔下拉：30/60/180/360/720 分钟；后端返回非标准值时补一个选项 */
+/** 更新间隔下拉：30/60/180/360/720 分钟 + 最后一项「从不（value=0）」 */
 function buildSubscriptionIntervalOptions() {
   const status = state.subscription.status;
-  const current = els.subIntervalSelect.value ? Number(els.subIntervalSelect.value) : 0;
-  let selected = current > 0 ? current : (status ? Math.round(status.interval / 60) : 60);
+  const autoOff = !!(status && (status.autoUpdate === false || status.interval === 0));
+  const rawValue = els.subIntervalSelect.value;
+  const hasValue = rawValue !== '' && rawValue !== undefined && rawValue !== null;
+  const current = hasValue ? Number(rawValue) : NaN;
+
+  let selected;
+  if (hasValue && isFinite(current)) {
+    selected = current; // 保留用户当前选择（包括 0=从不）
+  } else if (autoOff) {
+    selected = 0;
+  } else {
+    selected = status ? Math.round(status.interval / 60) : 60;
+  }
+
   const options = SUB_INTERVAL_MINUTES.slice();
   if (selected > 0 && options.indexOf(selected) === -1) options.push(selected);
   options.sort(function (a, b) { return a - b; });
-  if (options.indexOf(selected) === -1) selected = options[0];
+  if (selected > 0 && options.indexOf(selected) === -1) selected = options[0];
+
   els.subIntervalSelect.innerHTML = options.map(function (minutes) {
     return '<option value="' + minutes + '">每 ' + minutes + ' 分钟</option>';
-  }).join('');
+  }).join('') + '<option value="0">从不（不自动更新）</option>';
   els.subIntervalSelect.value = String(selected);
 }
 
@@ -2060,8 +2080,10 @@ async function submitSubscriptionUrl(event) {
   hideSubscriptionError();
 
   const rawUrl = els.subUrlInput.value.trim();
-  const minutes = Number(els.subIntervalSelect.value) || 60;
-  const interval = minutes * 60;
+  const rawMinutes = els.subIntervalSelect.value;
+  const minutes = rawMinutes === '' ? 60 : Number(rawMinutes);
+  const safeMinutes = isFinite(minutes) && minutes >= 0 ? minutes : 60;
+  const interval = safeMinutes * 60;
   const status = sub.status || {};
 
   if (rawUrl && !/^https?:\/\//i.test(rawUrl)) {
@@ -2073,8 +2095,9 @@ async function submitSubscriptionUrl(event) {
   const body = { mode: 'http', interval: interval };
   if (rawUrl) body.url = rawUrl;
 
+  const intervalLabel = interval === 0 ? '从不自动更新（需要时手动刷新）' : '每 ' + safeMinutes + ' 分钟';
   const message = '保存后会重写 mihomo 的 proxy-providers 配置并重载，期间代理可能短暂闪断（几秒）。\n\n' +
-    '更新间隔：每 ' + minutes + ' 分钟\n' +
+    '更新间隔：' + intervalLabel + '\n' +
     (rawUrl
       ? '订阅地址：校验新地址后切换'
       : (status.urlConfigured ? '订阅地址：留空，沿用当前地址' : '订阅地址：未填写（当前没有 URL 时保存会失败）'));
@@ -2467,8 +2490,10 @@ function cacheElements() {
   els.mainTableScroll = $('#main-table-scroll');
   els.mainRulesBody = $('#main-rules-body');
   els.mainTableState = $('#main-table-state');
-  els.mainPagination = $('#main-pagination');
-  els.mainCount = $('#main-count');
+  els.mainPagination = $('#main-stats');
+  els.mainStatTotal = $('#main-stat-total');
+  els.mainStatFiltered = $('#main-stat-filtered');
+  els.mainStatPage = $('#main-stat-page');
   els.mainPrev = $('#main-prev');
   els.mainNext = $('#main-next');
   els.mainPageIndicator = $('#main-page-indicator');

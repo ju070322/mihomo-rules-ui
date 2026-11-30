@@ -175,7 +175,11 @@ const MOCK_SUB_PROVIDERS = [
 ];
 
 function mockSubStatus(mode, overrides) {
+  const opts = overrides || {};
   const isHttp = mode === 'http';
+  const hasInterval = Object.prototype.hasOwnProperty.call(opts, 'interval');
+  const interval = hasInterval ? opts.interval : (isHttp ? 21600 : 3600);
+  const hasAuto = Object.prototype.hasOwnProperty.call(opts, 'autoUpdate');
   return Object.assign(
     {
       ok: true,
@@ -183,7 +187,8 @@ function mockSubStatus(mode, overrides) {
       urlMasked: 'https://cdn.example.org/…NmY2',
       urlConfigured: isHttp,
       canRestoreUrl: true,
-      interval: isHttp ? 21600 : 3600,
+      interval,
+      autoUpdate: hasAuto ? opts.autoUpdate : interval > 0,
       providers: MOCK_SUB_PROVIDERS.map((p) => Object.assign({}, p)),
       providerError: null,
       quota: isHttp
@@ -191,7 +196,7 @@ function mockSubStatus(mode, overrides) {
         : null,
       configPath: '/vol1/docker/mihomo/config.yaml',
     },
-    overrides || {},
+    opts,
   );
 }
 
@@ -202,7 +207,7 @@ function mockJsonResponse(payload, status) {
   });
 }
 
-function mockSubscriptionResponse(url, method) {
+function mockSubscriptionResponse(url, method, body) {
   if (mockMode === 'subscription-error') {
     return mockJsonResponse({ ok: false, error: '当前不是 URL 模式，请先填写订阅地址' }, 400);
   }
@@ -230,13 +235,14 @@ function mockSubscriptionResponse(url, method) {
       state: mockSubStatus('http'),
     });
   }
+  const interval = body && typeof body.interval === 'number' ? body.interval : 21600;
   return mockJsonResponse({
     ok: true,
     mode: 'http',
-    message: 'mock 订阅已保存',
+    message: interval === 0 ? '已关闭自动更新（可随时手动刷新）' : 'mock 订阅已保存',
     backup: 'mock-backup',
     providers: MOCK_SUB_PROVIDERS,
-    state: mockSubStatus('http'),
+    state: mockSubStatus('http', { interval, autoUpdate: interval > 0 }),
   });
 }
 
@@ -260,7 +266,7 @@ const sandboxFetch = async (input, init) => {
     // 订阅写操作：PUT / refresh / import（import 的 body 是原始 YAML，不做 JSON 解析）
     if (mockMode === 'subscription' || mockMode === 'subscription-error' || mockMode === 'subscription-slow') {
       if (mockMode === 'subscription-slow') await sleep(120);
-      return mockSubscriptionResponse(full, method);
+      return mockSubscriptionResponse(full, method, parsedBody);
     }
 
     if (mockMode === 'patch') {
@@ -359,6 +365,12 @@ if (!app || !app.state) {
   check('typeDefs 已加载(13)', app.state.typeDefs.length === 13, String(app.state.typeDefs.length));
   check('默认视图是 custom', app.state.view === 'custom');
   check('tab 计数已写入', /\d/.test(el('#tab-main-count').textContent) || el('#tab-main-count').textContent.includes('7'), el('#tab-main-count').textContent);
+  const indexHtml = fs.readFileSync(path.join(APP_DIR, 'index.html'), 'utf8');
+  const tabsPos = indexHtml.indexOf('class="view-tabs"');
+  const metaPos = indexHtml.indexOf('id="meta-strip"');
+  const firstViewPos = indexHtml.indexOf('id="view-custom"');
+  check('meta-strip 位于 tabs 之后、三个视图之前', tabsPos >= 0 && metaPos > tabsPos && metaPos < firstViewPos, tabsPos + '/' + metaPos + '/' + firstViewPos);
+  check('meta-strip 已渲染运行信息', el('#meta-strip').innerHTML.includes('主配置'), el('#meta-strip').innerHTML.slice(0, 80));
 
   /* 2. 切到主配置视图并加载 7594 条 */
   app.switchView('main');
@@ -389,13 +401,18 @@ if (!app || !app.state) {
   const rowCount = (html.match(/<tr class="rule-row/g) || []).length;
   check('第一页渲染 50 行', rowCount === 50, '实际 ' + rowCount);
   check('分页指示器正确', el('#main-page-indicator').textContent.includes('1') && el('#main-page-indicator').textContent.includes(String(totalPages)), el('#main-page-indicator').textContent);
-  check('总数文案正确', el('#main-count').textContent.includes('7594'), el('#main-count').textContent);
+  check('总数/筛选后文案正确', el('#main-stat-total').textContent === '7594' && el('#main-stat-filtered').textContent === '7594', el('#main-stat-total').textContent + '/' + el('#main-stat-filtered').textContent);
 
   app.state.main.page = 2;
   app.renderMainTable();
   const html2 = el('#main-rules-body').innerHTML;
   check('翻到第 2 页', app.state.main.page === 2);
   check('第 2 页内容与第 1 页不同', html2 !== html);
+  check('主配置 stats 已合并（无独立分页面板）', !/id="main-pagination"/.test(indexHtml) && /id="main-stats"/.test(indexHtml));
+  (el('#main-prev')._listeners.click || []).forEach((fn) => fn({}));
+  check('stats 合并后「上一页」仍可翻页', app.state.main.page === 1, 'page=' + app.state.main.page);
+  (el('#main-next')._listeners.click || []).forEach((fn) => fn({}));
+  check('stats 合并后「下一页」仍可翻页', app.state.main.page === 2, 'page=' + app.state.main.page);
 
   /* 4. 搜索过滤 */
   app.state.main.filter.search = 'github';
@@ -477,6 +494,7 @@ if (!app || !app.state) {
   check('GET /api/subscription 加载成功', app.state.subscription.loaded === true, app.state.subscription.error);
   const subStatus = app.state.subscription.status;
   check('订阅 mode 契约合法', !!subStatus && (subStatus.mode === 'http' || subStatus.mode === 'file'), subStatus && subStatus.mode);
+  check('GET 返回 autoUpdate 并归一化为布尔', !!subStatus && typeof subStatus.autoUpdate === 'boolean', subStatus && String(subStatus.autoUpdate));
   check('订阅 providers 为 3 个', !!subStatus && subStatus.providers.length === 3, String(subStatus && subStatus.providers.length));
   check('provider 节点数 > 0', !!subStatus && subStatus.providers.some((p) => p.nodes > 0), JSON.stringify(subStatus && subStatus.providers.map((p) => p.nodes)));
   check('状态卡渲染模式徽章', /URL 自动更新|本地文件/.test(el('#sub-mode-badge').textContent), el('#sub-mode-badge').textContent);
@@ -485,6 +503,7 @@ if (!app || !app.state) {
   check('provider 列表渲染 3 行', (el('#sub-providers').innerHTML.match(/sub-provider-row/g) || []).length === 3, el('#sub-providers').innerHTML.slice(0, 120));
   check('provider 更新时间 title 为绝对时间', /title="\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}"/.test(el('#sub-providers').innerHTML));
   check('间隔下拉包含 30/60/180/360/720', ['30', '60', '180', '360', '720'].every((m) => el('#sub-interval-select').innerHTML.includes('value="' + m + '"')));
+  check('间隔下拉最后一项是「从不」value=0', el('#sub-interval-select').innerHTML.trim().endsWith('<option value="0">从不（不自动更新）</option>'), el('#sub-interval-select').innerHTML.slice(-90));
   if (subStatus && subStatus.quota) {
     check('套餐进度条已渲染', el('#sub-quota').hidden === false && String(el('#sub-quota-bar').style.width || '').indexOf('%') > 0, el('#sub-quota-bar').style.width);
     check('套餐已用/总量文案', el('#sub-quota-used').textContent.includes('已用') && el('#sub-quota-total').textContent.includes('共'), el('#sub-quota-used').textContent + ' / ' + el('#sub-quota-total').textContent);
@@ -521,6 +540,25 @@ if (!app || !app.state) {
   const putNoUrl = calls.find((c) => c.method === 'PUT');
   check('留空 URL 的 PUT 不带 url 字段', !!putNoUrl && putNoUrl.body.mode === 'http' && !Object.prototype.hasOwnProperty.call(putNoUrl.body, 'url'), putNoUrl ? JSON.stringify(putNoUrl.body) : '');
   check('留空 URL 时 interval 正确（360 分钟）', !!putNoUrl && putNoUrl.body.interval === 21600, putNoUrl ? String(putNoUrl.body.interval) : '');
+
+  /* 12b. 选择「从不」：PUT interval=0，状态卡显示从不自动更新 */
+  calls.length = 0;
+  mockMode = 'subscription';
+  el('#sub-url-input').value = '';
+  el('#sub-interval-select').value = '0';
+  await withAutoConfirm(() => app.submitSubscriptionUrl({ preventDefault() {} }));
+  const putNever = calls.find((c) => c.method === 'PUT');
+  check('选择从先后 PUT body.interval===0', !!putNever && putNever.body.interval === 0, putNever ? JSON.stringify(putNever.body) : '');
+  check('选择从先后状态卡显示「从不自动更新」', el('#sub-interval').textContent === '从不自动更新', el('#sub-interval').textContent);
+  check('选择从先后 toast 使用后端 message', (context.__toasts || []).some((m) => m.includes('已关闭自动更新（可随时手动刷新）')), (context.__toasts || []).slice(-3).join(' | '));
+  check('选择从先后下拉仍选中 value=0', el('#sub-interval-select').value === '0', el('#sub-interval-select').value);
+  // autoUpdate=false 优先于 interval>0；interval=0 也视为从不
+  app.applySubscriptionState(mockSubStatus('http', { interval: 3600, autoUpdate: false }));
+  app.renderSubscriptionView();
+  check('autoUpdate=false 时即使 interval>0 也显示从不', el('#sub-interval').textContent === '从不自动更新', el('#sub-interval').textContent);
+  app.applySubscriptionState(mockSubStatus('http', { interval: 0, autoUpdate: true }));
+  app.renderSubscriptionView();
+  check('interval=0 时显示从不', el('#sub-interval').textContent === '从不自动更新', el('#sub-interval').textContent);
 
   /* 13. 保存失败：页面内红色错误条（读后端 error） */
   calls.length = 0;

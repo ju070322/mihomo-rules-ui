@@ -180,7 +180,8 @@ systemctl status mihomo-rules-ui
 
 第三个视图「订阅」用来管节点的来源。前提：主配置里**已经存在 `proxy-providers` 块**（首次迁移需要一次性改造，见下方说明）。
 
-- **URL 模式**（推荐）：填订阅地址 → 保存并应用。程序会校验该地址返回的是 Clash YAML、有 `proxies` 段，然后重写 `proxy-providers` 块并按 `interval` 定时更新
+- **URL 模式**：填订阅地址 → 保存并应用。程序会校验该地址返回的是 Clash YAML、有 `proxies` 段，然后重写 `proxy-providers` 块并按 `interval` 定时更新
+- **更新间隔含「从不」**：有些机场的订阅链接是限时链接（例如激活后仅 10 分钟有效），定时更新必然失败——这时把间隔选「从不」，需要时点「立即刷新」或重新导入即可。拉取失败不会断网：mihomo 会沿用本地缓存，路由保持不变
 - **只改间隔**：URL 留空直接保存，会沿用当前地址
 - **导入 YAML**：上传 Clash 格式文件，写入 3 份 provider 缓存并切到「本地文件」模式（否则下一次定时更新会把导入内容覆盖）
 - **立即刷新**：`PUT /providers/proxies/{name}`

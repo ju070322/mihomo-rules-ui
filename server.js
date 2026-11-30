@@ -293,7 +293,7 @@ async function route(req, res, url) {
     const result = await subscription.setSource({
       mode,
       url: body.url,
-      interval: Number(body.interval) || 3600,
+      interval: body.interval === undefined ? undefined : Number(body.interval),
     });
     log('订阅源已更新: mode=' + mode);
     return sendJson(res, 200, { ...result, state: await subscription.status() });

@@ -45,6 +45,9 @@
     </button>
   </nav>
 
+  <!-- 运行信息（三个视图共用，放在 tabs 之后、视图之前，切换时不跳动） -->
+  <section class="meta-strip panel" id="meta-strip" aria-label="运行信息"></section>
+
   <!-- 数据目录不可用（例如 RULES_DATA_DIR 尚未创建）时的致命提示 -->
   <div class="banner banner-error" id="data-error" hidden>
     <span aria-hidden="true">⛔</span>
@@ -60,9 +63,6 @@
       <span>主配置中还没有检测到 rule-providers 区块，应用规则前请先确认配置结构，避免重载失败。</span>
     </div>
 
-    <!-- 运行信息 -->
-    <section class="meta-strip panel" id="meta-strip" aria-label="运行信息"></section>
-
     <!-- 工具条 -->
     <section class="toolbar" aria-label="规则筛选与操作">
       <div class="search-box">
@@ -75,7 +75,7 @@
       <select id="filter-type" class="filter-select" aria-label="按类型筛选">
         <option value="">全部类型</option>
       </select>
-      <button type="button" class="btn btn-primary" id="btn-add">＋ 新增规则</button>
+      <button type="button" class="btn btn-primary btn-small toolbar-btn" id="btn-add">＋ 新增规则</button>
     </section>
 
     <!-- 规则表格 / 空状态 -->
@@ -136,7 +136,7 @@
       <select id="main-filter-type" class="filter-select" aria-label="按类型筛选主配置规则">
         <option value="">全部类型</option>
       </select>
-      <button type="button" class="btn btn-ghost" id="btn-main-reload" title="重新读取主配置里的全部规则">↻ 重新加载</button>
+      <button type="button" class="btn btn-ghost btn-small toolbar-btn" id="btn-main-reload" title="重新读取主配置里的全部规则">↻ 重新加载</button>
     </section>
 
     <!-- 主配置规则表格 / 空状态 -->
@@ -158,15 +158,19 @@
       <div class="state-box" id="main-table-state"></div>
     </section>
 
-    <!-- 分页 -->
-    <div class="panel pagination" id="main-pagination" hidden>
-      <span class="pagination-info" id="main-count">共 0 条，筛选后 0 条</span>
+    <!-- 底部摘要条（与自定义视图的 stats 同款结构，分页并入这里） -->
+    <footer class="panel stats main-stats" id="main-stats" hidden>
+      <div class="stats-counts">
+        <span class="stat"><span class="stat-num" id="main-stat-total">0</span><span class="stat-label">主配置规则</span></span>
+        <span class="stat"><span class="stat-num" id="main-stat-filtered">0</span><span class="stat-label">筛选后</span></span>
+        <span class="stat"><span class="stat-num dim" id="main-stat-page">1/1</span><span class="stat-label">页码</span></span>
+      </div>
       <div class="pager">
         <button type="button" class="btn btn-small btn-ghost" id="main-prev" disabled>上一页</button>
         <span class="pager-page" id="main-page-indicator">第 1/1 页</span>
         <button type="button" class="btn btn-small btn-ghost" id="main-next" disabled>下一页</button>
       </div>
-    </div>
+    </footer>
   </div>
 
   <!-- ==================== 视图三：订阅 ==================== -->
@@ -242,9 +246,9 @@
               <select id="sub-interval-select"></select>
             </div>
             <div class="sub-actions">
-              <button type="submit" class="btn btn-primary" id="sub-save-btn">保存并应用</button>
-              <button type="button" class="btn btn-ghost" id="sub-refresh-btn" title="让 mihomo 立即重新拉取一次订阅">立即刷新</button>
-              <button type="button" class="btn btn-ghost" id="sub-restore-btn" hidden disabled>恢复 URL 自动更新</button>
+              <button type="submit" class="btn btn-primary btn-small" id="sub-save-btn">保存并应用</button>
+              <button type="button" class="btn btn-ghost btn-small" id="sub-refresh-btn" title="让 mihomo 立即重新拉取一次订阅">立即刷新</button>
+              <button type="button" class="btn btn-ghost btn-small" id="sub-restore-btn" hidden disabled>恢复 URL 自动更新</button>
             </div>
           </form>
         </section>
@@ -266,7 +270,7 @@
           </div>
           <p class="hint">不勾选 = 切换到「本地文件」模式，停止自动更新；勾选 = 仍为自动更新，但下次订阅更新会覆盖导入内容。</p>
           <div class="sub-actions">
-            <button type="button" class="btn btn-primary" id="sub-import-btn" disabled>导入并应用</button>
+            <button type="button" class="btn btn-primary btn-small" id="sub-import-btn" disabled>导入并应用</button>
           </div>
         </section>
       </div>
