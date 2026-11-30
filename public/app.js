@@ -4,17 +4,18 @@
  * mihomo 规则管理 · 前端逻辑
  * 纯原生 JavaScript，零外部依赖，所有接口与页面同源。
  *
- * 两个视图（各自独立的搜索 / 筛选 / 分页状态）：
- *   - custom：自定义规则（rule-provider 外置文件，改完需「应用并重载」）
- *   - main  ：主配置内置规则（直接改主配置，保存/删除立即备份并重载）
+ * 三个视图（各自独立的状态）：
+ *   - custom      ：自定义规则（rule-provider 外置文件，改完需「应用并重载」）
+ *   - main        ：主配置内置规则（直接改主配置，保存/删除立即备份并重载）
+ *   - subscription：订阅源管理（URL / 本地 YAML 导入，写配置后立即重载）
  *
  * 代码分区：
  *   1. 工具函数
  *   2. API 请求层
  *   3. 应用状态
- *   4. 渲染（视图切换 / 自定义规则 / 主配置规则 / 统计）
+ *   4. 渲染（视图切换 / 自定义规则 / 主配置规则 / 订阅 / 统计）
  *   5. 弹窗（规则表单 / 主配置编辑 / 二次确认 / 备份）
- *   6. 业务动作（自定义规则增删改 / 主配置改删对齐 / 应用 / 回滚）
+ *   6. 业务动作（自定义规则增删改 / 主配置改删对齐 / 订阅管理 / 应用 / 回滚）
  *   7. 事件绑定
  *   8. 初始化
  * ========================================================================= */
@@ -48,6 +49,75 @@ function formatTime(text) {
   const pad = (n) => String(n).padStart(2, '0');
   return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) +
     ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
+}
+
+/** 订阅流量：自动选择 B / KB / MB / GB / TB */
+function formatTraffic(bytes) {
+  const n = Number(bytes);
+  if (!isFinite(n) || n <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = n;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const digits = unit >= 2 ? 2 : (unit === 1 ? 1 : 0);
+  return String(parseFloat(value.toFixed(digits))) + ' ' + units[unit];
+}
+
+/** 订阅更新间隔：秒 → 「每 X 分钟」/「每 X 秒」 */
+function formatSubscriptionInterval(seconds) {
+  const n = Number(seconds);
+  if (!isFinite(n) || n <= 0) return '—';
+  if (n % 60 === 0) return '每 ' + Math.round(n / 60) + ' 分钟';
+  return '每 ' + Math.round(n) + ' 秒';
+}
+
+/** mihomo 的 updatedAt 带纳秒（如 .578785084Z），截断到毫秒后才能被 Date 稳定解析 */
+function normalizeIsoTime(text) {
+  if (!text) return '';
+  return String(text).replace(/(\.\d{3})\d+/, '$1');
+}
+
+/** ISO 时间的绝对展示：YYYY-MM-DD HH:mm:ss */
+function formatIsoAbsolute(text) {
+  const iso = normalizeIsoTime(text);
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (isNaN(date.getTime())) return String(text);
+  const pad = (n) => String(n).padStart(2, '0');
+  return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) +
+    ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
+}
+
+/** ISO 时间的相对展示：刚刚 / X 分钟前 / X 小时前 / X 天前 */
+function formatRelativeIso(text) {
+  const iso = normalizeIsoTime(text);
+  if (!iso) return '—';
+  const ts = new Date(iso).getTime();
+  if (isNaN(ts)) return String(text);
+  const diff = Date.now() - ts;
+  if (diff < 0) return '刚刚';
+  const seconds = Math.floor(diff / 1000);
+  if (seconds < 60) return '刚刚';
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return minutes + ' 分钟前';
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return hours + ' 小时前';
+  const days = Math.floor(hours / 24);
+  if (days < 30) return days + ' 天前';
+  return formatIsoAbsolute(text).slice(0, 10);
+}
+
+/** 套餐到期日（毫秒时间戳） */
+function formatSubscriptionExpire(ms) {
+  const n = Number(ms);
+  if (!isFinite(n) || n <= 0) return '未知';
+  const date = new Date(n);
+  if (isNaN(date.getTime())) return '未知';
+  const pad = (v) => String(v).padStart(2, '0');
+  return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
 }
 
 /** 从当前 state 中查找自定义规则 */
@@ -116,7 +186,11 @@ async function request(path, options) {
     method: opts.method || 'GET',
     headers: { Accept: 'application/json' },
   };
-  if (opts.body !== undefined) {
+  if (opts.rawBody !== undefined) {
+    // 文件导入等场景：请求体是原始文本（例如 text/yaml），不做 JSON 序列化
+    fetchOptions.headers['Content-Type'] = opts.contentType || 'text/plain';
+    fetchOptions.body = opts.rawBody;
+  } else if (opts.body !== undefined) {
     fetchOptions.headers['Content-Type'] = 'application/json';
     fetchOptions.body = JSON.stringify(opts.body);
   }
@@ -169,7 +243,7 @@ const state = {
   loading: true,       // 首屏加载中
   error: '',           // 首屏加载错误
   confirmResolver: null,
-  view: 'custom',      // 'custom' | 'main'
+  view: 'custom',      // 'custom' | 'main' | 'subscription'
   main: {
     loaded: false,     // 是否已成功拉取过主配置规则
     loading: false,
@@ -186,6 +260,14 @@ const state = {
     mutating: false,     // 主配置保存 / 删除 / 对齐进行中
     saving: false,       // 主配置编辑弹窗提交中
     deletingIndex: null, // 正在删除的主配置规则索引（行内 loading）
+  },
+  subscription: {
+    loaded: false,     // 是否已成功拉取过订阅状态
+    loading: false,
+    error: '',
+    status: null,      // 归一化后的 GET /api/subscription
+    busy: '',          // '' | 'save' | 'refresh' | 'import'
+    file: null,        // 待导入文件 { name, size, text }
   },
 };
 
@@ -265,6 +347,50 @@ function mainTypeDef(type) {
   };
 }
 
+/** 归一化订阅配额（后端 quota 可能为 null） */
+function normalizeSubscriptionQuota(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const used = Number(raw.usedBytes);
+  const total = Number(raw.totalBytes);
+  if (!isFinite(used) && !isFinite(total)) return null;
+  return {
+    usedBytes: isFinite(used) && used > 0 ? used : 0,
+    totalBytes: isFinite(total) && total > 0 ? total : 0,
+    expireAt: typeof raw.expireAt === 'number' && raw.expireAt > 0 ? raw.expireAt : null,
+  };
+}
+
+/** 归一化单个订阅 provider */
+function normalizeSubscriptionProvider(raw) {
+  const p = raw && typeof raw === 'object' ? raw : {};
+  return {
+    name: typeof p.name === 'string' ? p.name : '',
+    present: !!p.present,
+    vehicleType: typeof p.vehicleType === 'string' ? p.vehicleType : '',
+    type: typeof p.type === 'string' ? p.type : '',
+    nodes: typeof p.nodes === 'number' && p.nodes >= 0 ? p.nodes : 0,
+    updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : null,
+    subscriptionInfo: p.subscriptionInfo && typeof p.subscriptionInfo === 'object' ? p.subscriptionInfo : null,
+  };
+}
+
+/** 用 GET /api/subscription（以及 PUT / refresh / import 返回的 state）覆盖订阅状态 */
+function applySubscriptionState(raw) {
+  const d = raw && typeof raw === 'object' ? raw : {};
+  state.subscription.status = {
+    mode: d.mode === 'file' ? 'file' : 'http',
+    urlMasked: typeof d.urlMasked === 'string' ? d.urlMasked : '',
+    urlConfigured: !!d.urlConfigured,
+    canRestoreUrl: !!d.canRestoreUrl,
+    interval: typeof d.interval === 'number' && d.interval > 0 ? d.interval : 3600,
+    providers: Array.isArray(d.providers) ? d.providers.map(normalizeSubscriptionProvider) : [],
+    providerError: typeof d.providerError === 'string' && d.providerError ? d.providerError : '',
+    quota: normalizeSubscriptionQuota(d.quota),
+    configPath: typeof d.configPath === 'string' ? d.configPath : '',
+  };
+  state.subscription.error = '';
+}
+
 /* ==================== 4. 渲染 ==================== */
 
 /** 自定义规则视图：当前筛选条件过滤后的规则 */
@@ -289,7 +415,7 @@ function getFilteredRules() {
   });
 }
 
-/** 渲染全部界面（自定义视图始终渲染；主配置视图仅在激活时渲染） */
+/** 渲染全部界面（自定义视图始终渲染；主配置 / 订阅视图仅在激活时渲染） */
 function renderAll() {
   refreshTypeMap();
   renderMeta();
@@ -298,9 +424,10 @@ function renderAll() {
   renderStats();
   renderTabs();
   if (state.view === 'main') renderMainView();
+  else if (state.view === 'subscription') renderSubscriptionView();
 }
 
-/** 视图切换：标签状态 + 视图显隐 + 主配置按需加载 */
+/** 视图切换：标签状态 + 视图显隐 + 主配置 / 订阅数据按需加载 */
 function renderTabs() {
   const customCount = state.data && state.data.stats && typeof state.data.stats.total === 'number'
     ? state.data.stats.total
@@ -315,24 +442,32 @@ function renderTabs() {
   els.tabCustomCount.textContent = '(' + (customCount === null ? '—' : customCount) + ')';
   els.tabMainCount.textContent = '(' + (mainCount === null ? '—' : mainCount) + ')';
 
+  const isCustom = state.view === 'custom';
   const isMain = state.view === 'main';
-  els.tabCustom.classList.toggle('is-active', !isMain);
+  const isSub = state.view === 'subscription';
+  els.tabCustom.classList.toggle('is-active', isCustom);
   els.tabMain.classList.toggle('is-active', isMain);
-  els.tabCustom.setAttribute('aria-selected', String(!isMain));
+  els.tabSub.classList.toggle('is-active', isSub);
+  els.tabCustom.setAttribute('aria-selected', String(isCustom));
   els.tabMain.setAttribute('aria-selected', String(isMain));
-  els.viewCustom.hidden = isMain;
+  els.tabSub.setAttribute('aria-selected', String(isSub));
+  els.viewCustom.hidden = !isCustom;
   els.viewMain.hidden = !isMain;
+  els.viewSub.hidden = !isSub;
 }
 
-/** 切换视图（主配置数据懒加载，避免首屏多拉 700KB） */
+/** 切换视图（主配置 / 订阅数据懒加载，避免首屏多拉大文件） */
 function switchView(view) {
-  if (view !== 'custom' && view !== 'main') return;
+  if (view !== 'custom' && view !== 'main' && view !== 'subscription') return;
   if (state.view === view) return;
   state.view = view;
   renderTabs();
   if (view === 'main') {
     if (!state.main.loaded && !state.main.loading) loadMainRules();
     else renderMainView();
+  } else if (view === 'subscription') {
+    if (!state.subscription.loaded && !state.subscription.loading) loadSubscription();
+    else renderSubscriptionView();
   } else {
     renderMeta();
     renderTabs();
@@ -815,7 +950,233 @@ function clearMainFilters() {
   renderMainTable();
 }
 
-/* ==================== 4.2 轻提示 Toast ==================== */
+/* ---------------- 4.2 订阅视图 ---------------- */
+
+const SUB_INTERVAL_MINUTES = [30, 60, 180, 360, 720];
+
+/** 订阅状态加载（GET /api/subscription，只读） */
+async function loadSubscription(options) {
+  const opts = options || {};
+  if (state.subscription.loading) return;
+  state.subscription.loading = true;
+  if (!state.subscription.loaded) state.subscription.error = '';
+  renderSubscriptionView();
+
+  try {
+    const res = await request('/api/subscription');
+    applySubscriptionState(res);
+    state.subscription.loaded = true;
+    state.subscription.loading = false;
+    state.subscription.error = '';
+    renderSubscriptionView();
+    renderTabs();
+    if (opts.showSuccessToast) toast('订阅状态已刷新', 'success', 1800);
+  } catch (err) {
+    state.subscription.loading = false;
+    state.subscription.error = err && err.message ? err.message : '无法读取订阅状态';
+    renderSubscriptionView();
+    renderTabs();
+    toast('订阅状态加载失败：' + state.subscription.error, 'error', 5000);
+  }
+}
+
+/** 渲染订阅视图：加载态 / 首次失败态 / 状态卡 + 表单 */
+function renderSubscriptionView() {
+  const sub = state.subscription;
+  if (!els.subState) return;
+
+  // 已经成功加载过时，操作失败用顶部红色错误条展示；首次加载失败用整块错误态
+  if (sub.loaded && sub.error) showSubscriptionError(sub.error);
+  else hideSubscriptionError();
+
+  if (!sub.loaded) {
+    els.subState.hidden = false;
+    els.subContent.hidden = true;
+    if (sub.loading) {
+      els.subState.innerHTML = '<div class="state-inline"><span class="spinner" aria-hidden="true"></span><span>正在读取订阅状态…</span></div>';
+    } else if (sub.error) {
+      els.subState.innerHTML = '<div class="state-inline error">' +
+        '<span>⚠ 加载失败：' + esc(sub.error) + '</span>' +
+        '<button type="button" class="btn btn-ghost btn-small" data-action="sub-retry">重试</button>' +
+        '</div>';
+    } else {
+      els.subState.innerHTML = '<div class="state-inline">正在准备订阅状态…</div>';
+    }
+    return;
+  }
+
+  els.subState.hidden = true;
+  els.subContent.hidden = false;
+  renderSubscriptionStatus();
+  renderSubscriptionProviders();
+  buildSubscriptionIntervalOptions();
+  updateSubscriptionFileInfo();
+  updateSubscriptionControls();
+}
+
+function showSubscriptionError(message) {
+  if (!els.subError) return;
+  els.subErrorText.textContent = message;
+  els.subError.hidden = false;
+}
+
+function hideSubscriptionError() {
+  if (!els.subError) return;
+  els.subError.hidden = true;
+  els.subErrorText.textContent = '';
+}
+
+/** 订阅状态卡：模式徽章 / 脱敏 URL / 更新间隔 / 套餐进度 */
+function renderSubscriptionStatus() {
+  const status = state.subscription.status;
+  if (!status) return;
+  const isHttp = status.mode === 'http';
+
+  els.subModeBadge.textContent = isHttp ? 'URL 自动更新' : '本地文件';
+  els.subModeBadge.classList.toggle('is-http', isHttp);
+  els.subModeBadge.classList.toggle('is-file', !isHttp);
+  els.subModeBadge.title = isHttp
+    ? '主配置使用 http 类型的 proxy-provider，会按间隔自动更新'
+    : '主配置使用 file 类型的 proxy-provider，不再自动更新';
+
+  els.subUrlMasked.textContent = status.urlMasked || (status.urlConfigured ? '已配置（脱敏）' : '未配置');
+  els.subUrlMasked.title = status.urlMasked || '';
+  els.subInterval.textContent = formatSubscriptionInterval(status.interval);
+  els.subConfigPath.textContent = status.configPath || '—';
+  els.subConfigPath.title = status.configPath || '';
+
+  if (isHttp && status.urlConfigured) {
+    els.subUrlHint.textContent = '当前已配置：' + status.urlMasked + '。留空保存只修改更新间隔。';
+  } else if (isHttp) {
+    els.subUrlHint.textContent = '当前没有可用的订阅地址，请填写 URL 后保存。';
+  } else {
+    els.subUrlHint.textContent = '当前为「本地文件」模式；填写订阅 URL 保存后会切回 URL 自动更新。';
+  }
+  els.subUrlInput.placeholder = status.urlConfigured
+    ? '留空则沿用当前订阅地址'
+    : 'https://example.com/clash-subscription';
+
+  const quota = status.quota;
+  if (!quota) {
+    els.subQuota.hidden = true;
+    return;
+  }
+  els.subQuota.hidden = false;
+  const used = Math.max(0, quota.usedBytes || 0);
+  const total = Math.max(0, quota.totalBytes || 0);
+  const percent = total > 0 ? Math.min(100, (used / total) * 100) : 0;
+  els.subQuotaBar.style.width = percent.toFixed(2) + '%';
+  els.subQuotaPercent.textContent = total > 0
+    ? (percent < 1 ? percent.toFixed(2) : percent.toFixed(1)) + '%'
+    : '—';
+  els.subQuotaUsed.textContent = '已用 ' + formatTraffic(used);
+  els.subQuotaTotal.textContent = '共 ' + (total > 0 ? formatTraffic(total) : '未知');
+  els.subQuotaExpire.textContent = formatSubscriptionExpire(quota.expireAt);
+  els.subQuotaExpire.title = quota.expireAt
+    ? formatIsoAbsolute(new Date(quota.expireAt).toISOString())
+    : '';
+}
+
+/** Provider 列表：3 行，显示节点数 / vehicleType / 相对更新时间（title 为绝对时间） */
+function renderSubscriptionProviders() {
+  const status = state.subscription.status;
+  if (!status) return;
+  const providers = status.providers || [];
+  els.subProviders.innerHTML = providers.length
+    ? providers.map(subscriptionProviderRowHtml).join('')
+    : '<p class="state-inline">没有 provider 数据</p>';
+
+  if (status.providerError) {
+    els.subProviderError.hidden = false;
+    els.subProviderError.textContent = '读取 provider 状态失败：' + status.providerError;
+  } else {
+    els.subProviderError.hidden = true;
+    els.subProviderError.textContent = '';
+  }
+}
+
+function subscriptionProviderRowHtml(provider) {
+  if (!provider.present) {
+    return '<div class="sub-provider-row is-missing">' +
+      '<div class="sub-provider-name"><span class="mono">' + esc(provider.name) + '</span></div>' +
+      '<div class="sub-provider-nodes">—</div>' +
+      '<div class="sub-provider-time"><span class="sub-provider-missing">未就绪</span></div>' +
+      '</div>';
+  }
+  const relative = formatRelativeIso(provider.updatedAt);
+  const absolute = formatIsoAbsolute(provider.updatedAt);
+  return '<div class="sub-provider-row">' +
+    '<div class="sub-provider-name">' +
+      '<span class="mono">' + esc(provider.name) + '</span>' +
+      (provider.vehicleType ? '<span class="sub-provider-vehicle">' + esc(provider.vehicleType) + '</span>' : '') +
+    '</div>' +
+    '<div class="sub-provider-nodes"><b>' + (provider.nodes || 0) + '</b> 个节点</div>' +
+    '<div class="sub-provider-time" title="' + esc(absolute) + '">' + esc(relative) + '</div>' +
+    '</div>';
+}
+
+/** 更新间隔下拉：30/60/180/360/720 分钟；后端返回非标准值时补一个选项 */
+function buildSubscriptionIntervalOptions() {
+  const status = state.subscription.status;
+  const current = els.subIntervalSelect.value ? Number(els.subIntervalSelect.value) : 0;
+  let selected = current > 0 ? current : (status ? Math.round(status.interval / 60) : 60);
+  const options = SUB_INTERVAL_MINUTES.slice();
+  if (selected > 0 && options.indexOf(selected) === -1) options.push(selected);
+  options.sort(function (a, b) { return a - b; });
+  if (options.indexOf(selected) === -1) selected = options[0];
+  els.subIntervalSelect.innerHTML = options.map(function (minutes) {
+    return '<option value="' + minutes + '">每 ' + minutes + ' 分钟</option>';
+  }).join('');
+  els.subIntervalSelect.value = String(selected);
+}
+
+/** 已选择文件的信息：文件名 + 大小 */
+function updateSubscriptionFileInfo() {
+  const file = state.subscription.file;
+  if (!file) {
+    els.subFileInfo.textContent = '未选择文件';
+    return;
+  }
+  els.subFileInfo.textContent = file.name + ' · ' + formatSize(file.size);
+}
+
+/** 订阅视图按钮 / 表单的 loading（禁用 + 文案） */
+function updateSubscriptionControls() {
+  const sub = state.subscription;
+  const status = sub.status;
+  const busy = sub.busy;
+  const hasFile = !!(sub.file && sub.file.text);
+
+  els.subSaveBtn.disabled = !!busy;
+  els.subSaveBtn.textContent = busy === 'save' ? '保存中…' : '保存并应用';
+  els.subRefreshBtn.disabled = !!busy;
+  els.subRefreshBtn.textContent = busy === 'refresh' ? '刷新中…' : '立即刷新';
+  els.subImportBtn.disabled = !!busy || !hasFile;
+  els.subImportBtn.textContent = busy === 'import' ? '导入中…' : '导入并应用';
+  els.subUrlInput.disabled = !!busy;
+  els.subUrlToggle.disabled = !!busy;
+  els.subIntervalSelect.disabled = !!busy;
+  els.subFileInput.disabled = !!busy;
+  els.subKeepAuto.disabled = !!busy;
+
+  // 恢复按钮：仅 file 模式显示；canRestoreUrl 为 true 才可点
+  const isFile = !!(status && status.mode === 'file');
+  const canRestore = !!(status && status.canRestoreUrl);
+  els.subRestoreBtn.hidden = !isFile;
+  els.subRestoreBtn.disabled = !!busy || !canRestore;
+  els.subRestoreBtn.title = canRestore
+    ? '恢复为 URL 自动更新：需要重新填写订阅地址'
+    : '没有记住的订阅地址，请手动填写 URL 后保存';
+}
+
+/** 切换订阅 URL 输入框的显示 / 隐藏 */
+function setSubscriptionUrlVisible(visible) {
+  els.subUrlInput.type = visible ? 'text' : 'password';
+  els.subUrlToggle.textContent = visible ? '🙈 隐藏' : '👁 显示';
+  els.subUrlToggle.setAttribute('aria-label', visible ? '隐藏订阅地址' : '显示订阅地址');
+}
+
+/* ==================== 4.3 轻提示 Toast ==================== */
 
 const TOAST_ICONS = { success: '✓', error: '✕', warn: '!', info: 'i' };
 
@@ -1633,6 +1994,223 @@ async function alignMainTemplate() {
   }
 }
 
+/* ---------------- 6.3 订阅管理（写配置并重载，均有二次确认） ---------------- */
+
+/** 订阅视图刷新：订阅状态 + 其他视图数据（配置可能被重载过） */
+function refreshSubscriptionView(showSuccessToast) {
+  loadSubscription({ showSuccessToast: showSuccessToast });
+  refreshState(false);
+}
+
+/** 读取用户选择的 YAML 文件文本（优先 File.text()，旧浏览器回退 FileReader） */
+function readSubscriptionFileText(file) {
+  if (typeof file.text === 'function') return file.text();
+  return new Promise(function (resolve, reject) {
+    if (typeof FileReader === 'undefined') {
+      reject(new Error('当前浏览器不支持读取本地文件'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = function () { resolve(String(reader.result || '')); };
+    reader.onerror = function () { reject(reader.error || new Error('读取文件失败')); };
+    reader.readAsText(file);
+  });
+}
+
+/** 选择文件后：读取内容、显示文件名+大小、启用导入按钮 */
+async function onSubscriptionFileChange() {
+  const sub = state.subscription;
+  if (sub.busy) return;
+  hideSubscriptionError();
+  const input = els.subFileInput;
+  const file = input.files && input.files.length ? input.files[0] : null;
+  if (!file) {
+    sub.file = null;
+    updateSubscriptionFileInfo();
+    updateSubscriptionControls();
+    return;
+  }
+
+  sub.file = null;
+  els.subFileInfo.textContent = (file.name || '订阅文件') + ' · ' + formatSize(file.size) + '（读取中…）';
+  updateSubscriptionControls();
+  try {
+    const text = await readSubscriptionFileText(file);
+    sub.file = {
+      name: file.name || 'subscription.yaml',
+      size: typeof file.size === 'number' ? file.size : String(text).length,
+      text: String(text),
+    };
+    updateSubscriptionFileInfo();
+    if (!String(text).trim()) showSubscriptionError('文件内容为空，无法导入');
+  } catch (err) {
+    sub.file = null;
+    els.subFileInfo.textContent = '读取文件失败';
+    showSubscriptionError('读取文件失败：' + (err && err.message ? err.message : '未知错误'));
+    toast('读取文件失败', 'error', 4000);
+  }
+  updateSubscriptionControls();
+}
+
+/** 保存订阅 URL / 更新间隔（PUT /api/subscription；url 留空时只改间隔、沿用当前地址） */
+async function submitSubscriptionUrl(event) {
+  event.preventDefault();
+  const sub = state.subscription;
+  if (sub.busy) return;
+  hideSubscriptionError();
+
+  const rawUrl = els.subUrlInput.value.trim();
+  const minutes = Number(els.subIntervalSelect.value) || 60;
+  const interval = minutes * 60;
+  const status = sub.status || {};
+
+  if (rawUrl && !/^https?:\/\//i.test(rawUrl)) {
+    showSubscriptionError('订阅地址必须以 http:// 或 https:// 开头');
+    els.subUrlInput.focus();
+    return;
+  }
+
+  const body = { mode: 'http', interval: interval };
+  if (rawUrl) body.url = rawUrl;
+
+  const message = '保存后会重写 mihomo 的 proxy-providers 配置并重载，期间代理可能短暂闪断（几秒）。\n\n' +
+    '更新间隔：每 ' + minutes + ' 分钟\n' +
+    (rawUrl
+      ? '订阅地址：校验新地址后切换'
+      : (status.urlConfigured ? '订阅地址：留空，沿用当前地址' : '订阅地址：未填写（当前没有 URL 时保存会失败）'));
+
+  const confirmed = await confirmDialog({
+    title: '保存订阅设置',
+    message: message,
+    okText: '保存并应用',
+  });
+  if (!confirmed) return;
+
+  sub.busy = 'save';
+  updateSubscriptionControls();
+  try {
+    const res = await request('/api/subscription', { method: 'PUT', body: body });
+    if (res && res.state) applySubscriptionState(res.state);
+    else await loadSubscription();
+    sub.loaded = true;
+    sub.busy = '';
+    if (rawUrl) {
+      els.subUrlInput.value = '';
+      setSubscriptionUrlVisible(false);
+    }
+    els.subIntervalSelect.value = '';
+    renderSubscriptionView();
+    toast((res && res.message) || (rawUrl ? '订阅地址已保存并应用' : '更新间隔已保存并应用'), 'success', 5000);
+    // 配置已重载：同步其他视图的数据（自定义规则 pending / 主规则数 / 备份数等）
+    refreshState(false);
+  } catch (err) {
+    sub.busy = '';
+    sub.error = err && err.message ? err.message : '保存订阅设置失败';
+    renderSubscriptionView();
+    toast(sub.error, 'error', 5000);
+  }
+}
+
+/** 立即刷新订阅 provider（POST /api/subscription/refresh） */
+async function refreshSubscriptionProviders() {
+  const sub = state.subscription;
+  if (sub.busy) return;
+  hideSubscriptionError();
+  sub.busy = 'refresh';
+  updateSubscriptionControls();
+  try {
+    const res = await request('/api/subscription/refresh', { method: 'POST' });
+    if (res && res.state) applySubscriptionState(res.state);
+    else await loadSubscription();
+    sub.loaded = true;
+    sub.busy = '';
+    els.subIntervalSelect.value = '';
+    renderSubscriptionView();
+    const results = res && Array.isArray(res.results) ? res.results : [];
+    const failed = results.filter(function (r) { return !r.ok; });
+    if (res && res.ok === false) {
+      sub.error = failed.length
+        ? '部分 provider 刷新失败：' + failed.map(function (r) { return r.name + '（' + r.status + '）'; }).join('、')
+        : '订阅刷新失败';
+      renderSubscriptionView();
+      toast(sub.error, 'error', 5500);
+    } else {
+      toast('订阅已刷新（' + results.length + ' 个 provider）', 'success', 4000);
+    }
+    refreshState(false);
+  } catch (err) {
+    sub.busy = '';
+    sub.error = err && err.message ? err.message : '刷新订阅失败';
+    renderSubscriptionView();
+    toast(sub.error, 'error', 5000);
+  }
+}
+
+/** 导入 YAML 文件（POST /api/subscription/import?keepAuto=0|1，body 为原始 YAML 文本） */
+async function importSubscriptionFile() {
+  const sub = state.subscription;
+  if (sub.busy) return;
+  hideSubscriptionError();
+  const file = sub.file;
+  if (!file || !file.text) {
+    showSubscriptionError('请先选择要导入的 YAML 文件');
+    return;
+  }
+  const keepAuto = !!els.subKeepAuto.checked;
+
+  const confirmed = await confirmDialog({
+    title: '导入订阅 YAML',
+    message: '将把「' + file.name + '」写入 3 份 provider 缓存并重载 mihomo（约 2-3 秒），期间代理可能短暂闪断。\n\n' +
+      (keepAuto
+        ? '已勾选「导入后仍保持自动更新」：配置仍是 URL 自动更新，下次订阅更新会覆盖本次导入内容。'
+        : '未勾选「导入后仍保持自动更新」：导入后会切换到「本地文件」模式，停止自动更新。'),
+    okText: '导入并应用',
+    danger: !keepAuto,
+  });
+  if (!confirmed) return;
+
+  sub.busy = 'import';
+  updateSubscriptionControls();
+  try {
+    const res = await request('/api/subscription/import?keepAuto=' + (keepAuto ? '1' : '0'), {
+      method: 'POST',
+      rawBody: file.text,
+      contentType: 'text/yaml',
+    });
+    if (res && res.state) applySubscriptionState(res.state);
+    else await loadSubscription();
+    sub.loaded = true;
+    sub.busy = '';
+    sub.file = null;
+    els.subFileInput.value = '';
+    els.subKeepAuto.checked = false;
+    els.subIntervalSelect.value = '';
+    renderSubscriptionView();
+    toast((res && res.message) || ('已导入 ' + ((res && res.count) || 0) + ' 个节点'), 'success', 5500);
+    refreshState(false);
+  } catch (err) {
+    sub.busy = '';
+    sub.error = err && err.message ? err.message : '导入失败';
+    renderSubscriptionView();
+    toast(sub.error, 'error', 5000);
+  }
+}
+
+/** 恢复 URL 自动更新：后端恢复 http 必须带 url，这里引导用户填回地址 */
+function restoreSubscriptionUrl() {
+  const status = state.subscription.status;
+  if (!status || !status.canRestoreUrl) {
+    showSubscriptionError('没有记住的订阅地址，请手动填写 URL 后保存');
+    return;
+  }
+  hideSubscriptionError();
+  els.subUrlInput.focus();
+  if (typeof els.subUrlInput.scrollIntoView === 'function') {
+    els.subUrlInput.scrollIntoView({ block: 'center' });
+  }
+  toast('请填写原来的订阅地址，然后点「保存并应用」恢复自动更新', 'info', 6000);
+}
+
 /* ==================== 7. 事件绑定 ==================== */
 
 function bindEvents() {
@@ -1643,6 +2221,9 @@ function bindEvents() {
   els.tabMain.addEventListener('click', function () {
     switchView('main');
   });
+  els.tabSub.addEventListener('click', function () {
+    switchView('subscription');
+  });
   els.btnGotoCustom.addEventListener('click', function () {
     switchView('custom');
   });
@@ -1650,6 +2231,7 @@ function bindEvents() {
   // 顶部按钮
   els.btnRefresh.addEventListener('click', function () {
     if (state.view === 'main') refreshMainView(true);
+    else if (state.view === 'subscription') refreshSubscriptionView(true);
     else refreshState(true);
   });
   els.btnApply.addEventListener('click', applyRules);
@@ -1752,6 +2334,21 @@ function bindEvents() {
     else if (button.dataset.action === 'main-clear-filters') clearMainFilters();
   });
 
+  // 订阅：URL 表单 / 立即刷新 / 恢复自动更新 / 文件导入 / 加载失败重试
+  els.subUrlForm.addEventListener('submit', submitSubscriptionUrl);
+  els.subUrlToggle.addEventListener('click', function () {
+    setSubscriptionUrlVisible(els.subUrlInput.type !== 'text');
+  });
+  els.subRefreshBtn.addEventListener('click', refreshSubscriptionProviders);
+  els.subRestoreBtn.addEventListener('click', restoreSubscriptionUrl);
+  els.subFileInput.addEventListener('change', onSubscriptionFileChange);
+  els.subImportBtn.addEventListener('click', importSubscriptionFile);
+  els.subState.addEventListener('click', function (event) {
+    const button = event.target.closest('button[data-action]');
+    if (!button) return;
+    if (button.dataset.action === 'sub-retry') loadSubscription({ showSuccessToast: true });
+  });
+
   // 自定义规则表单
   els.ruleForm.addEventListener('submit', submitRuleForm);
   els.fType.addEventListener('change', syncTypeFields);
@@ -1836,8 +2433,10 @@ function cacheElements() {
   // 视图切换
   els.viewCustom = $('#view-custom');
   els.viewMain = $('#view-main');
+  els.viewSub = $('#view-sub');
   els.tabCustom = $('#tab-custom');
   els.tabMain = $('#tab-main');
+  els.tabSub = $('#tab-sub');
   els.tabCustomCount = $('#tab-custom-count');
   els.tabMainCount = $('#tab-main-count');
 
@@ -1873,6 +2472,36 @@ function cacheElements() {
   els.mainPrev = $('#main-prev');
   els.mainNext = $('#main-next');
   els.mainPageIndicator = $('#main-page-indicator');
+
+  // 订阅视图
+  els.subError = $('#sub-error');
+  els.subErrorText = $('#sub-error-text');
+  els.subState = $('#sub-state');
+  els.subContent = $('#sub-content');
+  els.subModeBadge = $('#sub-mode-badge');
+  els.subUrlMasked = $('#sub-url-masked');
+  els.subInterval = $('#sub-interval');
+  els.subConfigPath = $('#sub-config-path');
+  els.subQuota = $('#sub-quota');
+  els.subQuotaBar = $('#sub-quota-bar');
+  els.subQuotaUsed = $('#sub-quota-used');
+  els.subQuotaTotal = $('#sub-quota-total');
+  els.subQuotaPercent = $('#sub-quota-percent');
+  els.subQuotaExpire = $('#sub-quota-expire');
+  els.subProviders = $('#sub-providers');
+  els.subProviderError = $('#sub-provider-error');
+  els.subUrlForm = $('#sub-url-form');
+  els.subUrlInput = $('#sub-url-input');
+  els.subUrlToggle = $('#sub-url-toggle');
+  els.subUrlHint = $('#sub-url-hint');
+  els.subIntervalSelect = $('#sub-interval-select');
+  els.subSaveBtn = $('#sub-save-btn');
+  els.subRefreshBtn = $('#sub-refresh-btn');
+  els.subRestoreBtn = $('#sub-restore-btn');
+  els.subFileInput = $('#sub-file-input');
+  els.subFileInfo = $('#sub-file-info');
+  els.subKeepAuto = $('#sub-keep-auto');
+  els.subImportBtn = $('#sub-import-btn');
 
   // 自定义规则弹窗
   els.ruleModal = $('#rule-modal');

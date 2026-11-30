@@ -40,6 +40,9 @@
     <button type="button" class="view-tab" id="tab-main" role="tab" aria-selected="false" aria-controls="view-main">
       主配置规则 <span class="tab-count" id="tab-main-count">(—)</span>
     </button>
+    <button type="button" class="view-tab" id="tab-sub" role="tab" aria-selected="false" aria-controls="view-sub">
+      订阅
+    </button>
   </nav>
 
   <!-- 数据目录不可用（例如 RULES_DATA_DIR 尚未创建）时的致命提示 -->
@@ -163,6 +166,111 @@
         <span class="pager-page" id="main-page-indicator">第 1/1 页</span>
         <button type="button" class="btn btn-small btn-ghost" id="main-next" disabled>下一页</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ==================== 视图三：订阅 ==================== -->
+  <div class="view" id="view-sub" role="tabpanel" aria-labelledby="tab-sub" hidden>
+
+    <!-- 操作错误条（红色，读后端 error 字段） -->
+    <div class="banner banner-error" id="sub-error" hidden>
+      <span aria-hidden="true">⛔</span>
+      <span id="sub-error-text"></span>
+    </div>
+
+    <!-- 首次加载 / 加载失败 -->
+    <div class="panel state-box sub-state" id="sub-state">
+      <div class="state-inline"><span class="spinner" aria-hidden="true"></span><span>正在读取订阅状态…</span></div>
+    </div>
+
+    <div class="sub-content" id="sub-content" hidden>
+
+      <div class="sub-grid">
+        <!-- 订阅状态卡 -->
+        <section class="panel sub-card" aria-label="订阅状态">
+          <div class="sub-card-head">
+            <h2>订阅状态</h2>
+            <span class="badge-mode is-http" id="sub-mode-badge">—</span>
+          </div>
+          <dl class="sub-kv">
+            <div class="sub-kv-row"><dt>订阅地址</dt><dd class="mono" id="sub-url-masked">—</dd></div>
+            <div class="sub-kv-row"><dt>更新间隔</dt><dd id="sub-interval">—</dd></div>
+            <div class="sub-kv-row"><dt>配置文件</dt><dd class="mono sub-path" id="sub-config-path">—</dd></div>
+          </dl>
+          <div class="sub-quota" id="sub-quota" hidden>
+            <div class="sub-quota-head">
+              <span>套餐流量</span>
+              <span id="sub-quota-percent">—</span>
+            </div>
+            <div class="sub-quota-bar"><span id="sub-quota-bar"></span></div>
+            <div class="sub-quota-meta">
+              <span id="sub-quota-used">—</span>
+              <span id="sub-quota-total">—</span>
+            </div>
+            <div class="sub-quota-meta">
+              <span>到期：<span id="sub-quota-expire">—</span></span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Provider 状态卡 -->
+        <section class="panel sub-card" aria-label="订阅 provider 状态">
+          <div class="sub-card-head">
+            <h2>Provider 状态</h2>
+            <span class="sub-provider-hint">sub / sub-1x / sub-2x</span>
+          </div>
+          <div class="banner banner-warn sub-provider-error" id="sub-provider-error" hidden></div>
+          <div class="sub-providers" id="sub-providers"></div>
+        </section>
+      </div>
+
+      <div class="sub-grid">
+        <!-- URL 表单 -->
+        <section class="panel sub-card" aria-label="订阅地址设置">
+          <div class="sub-card-head"><h2>订阅地址</h2></div>
+          <form id="sub-url-form" novalidate autocomplete="off">
+            <div class="form-row">
+              <label class="form-label" for="sub-url-input">订阅 URL</label>
+              <div class="sub-url-input-wrap">
+                <input type="password" id="sub-url-input" class="mono" autocomplete="off" spellcheck="false" placeholder="https://example.com/clash-subscription">
+                <button type="button" class="btn btn-ghost btn-small" id="sub-url-toggle" aria-label="显示订阅地址">👁 显示</button>
+              </div>
+              <p class="hint" id="sub-url-hint">—</p>
+            </div>
+            <div class="form-row">
+              <label class="form-label" for="sub-interval-select">更新间隔</label>
+              <select id="sub-interval-select"></select>
+            </div>
+            <div class="sub-actions">
+              <button type="submit" class="btn btn-primary" id="sub-save-btn">保存并应用</button>
+              <button type="button" class="btn btn-ghost" id="sub-refresh-btn" title="让 mihomo 立即重新拉取一次订阅">立即刷新</button>
+              <button type="button" class="btn btn-ghost" id="sub-restore-btn" hidden disabled>恢复 URL 自动更新</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- 文件导入 -->
+        <section class="panel sub-card" aria-label="导入 YAML 文件">
+          <div class="sub-card-head"><h2>导入 YAML 文件</h2></div>
+          <div class="form-row">
+            <label class="form-label" for="sub-file-input">选择 Clash 格式文件（.yaml / .yml / .txt / .conf）</label>
+            <input type="file" id="sub-file-input" accept=".yaml,.yml,.txt,.conf">
+            <p class="hint" id="sub-file-info">未选择文件</p>
+          </div>
+          <div class="form-row form-row-inline">
+            <label class="form-label" for="sub-keep-auto">导入后仍保持自动更新</label>
+            <label class="switch">
+              <input type="checkbox" id="sub-keep-auto">
+              <span class="switch-track"></span>
+            </label>
+          </div>
+          <p class="hint">不勾选 = 切换到「本地文件」模式，停止自动更新；勾选 = 仍为自动更新，但下次订阅更新会覆盖导入内容。</p>
+          <div class="sub-actions">
+            <button type="button" class="btn btn-primary" id="sub-import-btn" disabled>导入并应用</button>
+          </div>
+        </section>
+      </div>
+
     </div>
   </div>
 

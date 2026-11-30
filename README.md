@@ -41,7 +41,8 @@ mihomo 的控制接口**没有规则增删 API**，只有：
 
 ## 特性
 
-- **两种视图**：自定义规则（外置 rule-provider）、主配置规则（7594 条量级，实测流畅）
+- **三种视图**：自定义规则（外置 rule-provider）、主配置规则（7594 条量级，实测流畅）、订阅管理
+- **订阅管理**：网页里填订阅 URL 或上传 YAML 文件即可更新节点，规则零改动；套餐余量/到期、节点数、更新时间一目了然
 - **搜索**：按值 / 目标 / 类型 / 中文类型名过滤，客户端过滤，输入即出结果
 - **主配置规则直接改**：改目标策略、改规则值、删除单条
 - **三份列表同步**：`rules:` / `sub-rules.rule-1x` / `sub-rules.rule-2x` 按索引同步，1x/2x 目标自动加后缀
@@ -175,6 +176,19 @@ systemctl status mihomo-rules-ui
 
 每次操作**立即生效**（约 3 秒，其中 2.7 秒是两份 1.4MB 配置的 YAML 校验）。保存前会弹二次确认，说明会同时改 1x/2x 两份。
 
+### 订阅
+
+第三个视图「订阅」用来管节点的来源。前提：主配置里**已经存在 `proxy-providers` 块**（首次迁移需要一次性改造，见下方说明）。
+
+- **URL 模式**（推荐）：填订阅地址 → 保存并应用。程序会校验该地址返回的是 Clash YAML、有 `proxies` 段，然后重写 `proxy-providers` 块并按 `interval` 定时更新
+- **只改间隔**：URL 留空直接保存，会沿用当前地址
+- **导入 YAML**：上传 Clash 格式文件，写入 3 份 provider 缓存并切到「本地文件」模式（否则下一次定时更新会把导入内容覆盖）
+- **立即刷新**：`PUT /providers/proxies/{name}`
+- 页面同时显示各 provider 的节点数、`updatedAt`、以及订阅套餐的已用/总量/到期日（来自订阅响应头）
+
+> 首次从"写死节点"迁到 provider 需要一次性改造：把 `proxies:` 换成 `proxy-providers`、66 个组改用 `use:`。
+> 这一步是一次性的、且与具体双出口网卡绑定，仓库暂未附带通用脚本；迁移后本页面即可长期接管。
+
 ### 备份
 
 「备份」按钮里能看到主配置的历史备份（保留最近 60 份），一键回滚。模板备份在 `data/backups-template/`（保留 40 份）。
@@ -197,6 +211,10 @@ systemctl status mihomo-rules-ui
 | PATCH | `/api/main-rules/{index}` | 改目标/值（body 带 `expect` 做并发防护） |
 | DELETE | `/api/main-rules/{index}` | 删除该条 |
 | POST | `/api/main-rules/align` | 对齐部署模板与线上配置 |
+| GET | `/api/subscription` | 订阅状态（模式/脱敏 URL/间隔/provider/套餐） |
+| PUT | `/api/subscription` | 设置订阅源（`{mode:"http",url,interval}` 或 `{mode:"file"}`；url 省略则沿用当前） |
+| POST | `/api/subscription/refresh` | 立即刷新 provider |
+| POST | `/api/subscription/import` | 导入 YAML（原始 body；`?keepAuto=1` 保留自动更新） |
 | GET | `/api/lookup?type=&value=` | 查主配置里有没有会冲突的规则 |
 | GET | `/api/health` | 健康检查 |
 
@@ -231,7 +249,8 @@ systemctl status mihomo-rules-ui
 - 主配置规则不支持**调整顺序**和批量操作
 - 不能往主配置里**新增**规则（新增请用「自定义规则」）
 - 自定义规则在规则列表最顶部，所以是"全覆盖"语义：无法只对某条内置规则做例外
-- 没有内置的进程守护（systemd/cron 请自行配置；仓库提供了一个 `start.sh` 示例）
+- 没有内置的进程守护（systemd/cron 请自行配置；仓库提供了 `start.sh` 与 systemd unit 模板）
+- 订阅页要求主配置里已存在 `proxy-providers` 块；首次迁移目前需手工/脚本完成
 
 ---
 

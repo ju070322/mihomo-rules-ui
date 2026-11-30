@@ -22,6 +22,7 @@ const mihomo = require('./lib/mihomo');
 const applier = require('./lib/applier');
 const mainrules = require('./lib/mainrules');
 const settings = require('./lib/settings');
+const subscription = require('./lib/subscription');
 
 const PORT = settings.PORT;
 const HOST = settings.HOST;
@@ -194,6 +195,25 @@ function serveStatic(req, res, urlPath) {
   });
 }
 
+/** 读原始文本 body（上传 YAML 用，JSON 之外的内容） */
+function readRawBody(req, limit = 10 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) {
+        reject(new Error('上传内容过大（上限 10MB）'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
 async function route(req, res, url) {
   const { pathname, searchParams } = url;
   const method = req.method || 'GET';
@@ -259,6 +279,38 @@ async function route(req, res, url) {
     const result = await mainrules.remove(Number(mr[1]), body);
     log('删主配置规则:', result.message);
     return sendJson(res, 200, result);
+  }
+
+  // ---------- 订阅 ----------
+  if (pathname === '/api/subscription' && method === 'GET') {
+    return sendJson(res, 200, await subscription.status());
+  }
+
+  if (pathname === '/api/subscription' && method === 'PUT') {
+    const body = await readBody(req);
+    const mode = body.mode === 'file' ? 'file' : 'http';
+    // url 可省略：沿用当前生效的 URL，便于只改更新间隔
+    const result = await subscription.setSource({
+      mode,
+      url: body.url,
+      interval: Number(body.interval) || 3600,
+    });
+    log('订阅源已更新: mode=' + mode);
+    return sendJson(res, 200, { ...result, state: await subscription.status() });
+  }
+
+  if (pathname === '/api/subscription/refresh' && method === 'POST') {
+    const result = await subscription.refreshProviders();
+    log('手动刷新订阅: ' + (result.ok ? '成功' : '失败'));
+    return sendJson(res, 200, { ...result, state: await subscription.status() });
+  }
+
+  if (pathname === '/api/subscription/import' && method === 'POST') {
+    const raw = await readRawBody(req);
+    const keepAuto = searchParams.get('keepAuto') === '1';
+    const result = await subscription.importYaml(raw, { keepAuto });
+    log('导入订阅 YAML: ' + result.count + ' 个节点, mode=' + result.mode);
+    return sendJson(res, 200, { ...result, state: await subscription.status() });
   }
 
   if (pathname === '/api/backups' && method === 'GET') {

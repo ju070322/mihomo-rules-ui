@@ -74,6 +74,7 @@ class StubEl {
   }
   removeEventListener() {}
   appendChild(c) {
+    c.parentEl = this;
     this.children.push(c);
     return c;
   }
@@ -84,7 +85,17 @@ class StubEl {
   removeChild(c) {
     this.children = this.children.filter((x) => x !== c);
   }
-  remove() {}
+  get firstElementChild() {
+    return this.children[0] || null;
+  }
+  get lastElementChild() {
+    return this.children[this.children.length - 1] || null;
+  }
+  remove() {
+    if (!this.parentEl) return;
+    this.parentEl.children = this.parentEl.children.filter((x) => x !== this);
+    this.parentEl = null;
+  }
   querySelector() {
     return null;
   }
@@ -152,14 +163,106 @@ const document = {
 
 /* ---------------- fetch：GET 走真实后端，写操作走 mock ---------------- */
 const calls = [];
-let mockMode = null; // null=真实；'patch'/'delete'/'align' 时拦截写操作
+let mockMode = null; // null=真实；其它值时拦截写操作
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* 订阅 mock 数据（updatedAt 刻意带纳秒，验证前端时间解析） */
+const MOCK_SUB_PROVIDERS = [
+  { name: 'sub', present: true, vehicleType: 'HTTP', type: 'Proxy', nodes: 141, updatedAt: '2026-11-30T14:33:06.578785084Z', subscriptionInfo: null },
+  { name: 'sub-1x', present: true, vehicleType: 'HTTP', type: 'Proxy', nodes: 141, updatedAt: '2026-11-30T14:33:06.586785164Z', subscriptionInfo: null },
+  { name: 'sub-2x', present: true, vehicleType: 'HTTP', type: 'Proxy', nodes: 141, updatedAt: '2026-11-30T14:33:06.590785205Z', subscriptionInfo: null },
+];
+
+function mockSubStatus(mode, overrides) {
+  const isHttp = mode === 'http';
+  return Object.assign(
+    {
+      ok: true,
+      mode,
+      urlMasked: 'https://cdn.example.org/…NmY2',
+      urlConfigured: isHttp,
+      canRestoreUrl: true,
+      interval: isHttp ? 21600 : 3600,
+      providers: MOCK_SUB_PROVIDERS.map((p) => Object.assign({}, p)),
+      providerError: null,
+      quota: isHttp
+        ? { usedBytes: 62411932, totalBytes: 536870912000, expireAt: 1798754003000 }
+        : null,
+      configPath: '/vol1/docker/mihomo/config.yaml',
+    },
+    overrides || {},
+  );
+}
+
+function mockJsonResponse(payload, status) {
+  return new Response(JSON.stringify(payload), {
+    status: status || 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function mockSubscriptionResponse(url, method) {
+  if (mockMode === 'subscription-error') {
+    return mockJsonResponse({ ok: false, error: '当前不是 URL 模式，请先填写订阅地址' }, 400);
+  }
+  if (url.includes('/api/subscription/import')) {
+    const keepAuto = /keepAuto=1/.test(url);
+    return mockJsonResponse({
+      ok: true,
+      count: 2,
+      files: ['sub.yaml', 'sub-1x.yaml', 'sub-2x.yaml'],
+      mode: keepAuto ? 'http' : 'file',
+      message: keepAuto ? 'mock 已导入 2 个节点，已触发刷新（下次订阅更新会覆盖）' : 'mock 已导入 2 个节点，并切换为「本地文件」模式（不再自动更新）',
+      providers: MOCK_SUB_PROVIDERS,
+      state: mockSubStatus(keepAuto ? 'http' : 'file'),
+    });
+  }
+  if (url.includes('/api/subscription/refresh')) {
+    return mockJsonResponse({
+      ok: true,
+      results: [
+        { name: 'sub', ok: true, status: 200 },
+        { name: 'sub-1x', ok: true, status: 200 },
+        { name: 'sub-2x', ok: true, status: 200 },
+      ],
+      providers: MOCK_SUB_PROVIDERS,
+      state: mockSubStatus('http'),
+    });
+  }
+  return mockJsonResponse({
+    ok: true,
+    mode: 'http',
+    message: 'mock 订阅已保存',
+    backup: 'mock-backup',
+    providers: MOCK_SUB_PROVIDERS,
+    state: mockSubStatus('http'),
+  });
+}
 
 const sandboxFetch = async (input, init) => {
   const url = typeof input === 'string' ? input : input.url;
   const method = ((init && init.method) || 'GET').toUpperCase();
   const full = new URL(url, BASE).toString();
   if (mockMode && method !== 'GET') {
-    calls.push({ url: full, method, body: init && init.body ? JSON.parse(init.body) : null });
+    let parsedBody = null;
+    let rawBody = null;
+    if (init && init.body !== undefined) {
+      rawBody = typeof init.body === 'string' ? init.body : String(init.body);
+      try {
+        parsedBody = JSON.parse(rawBody);
+      } catch {
+        parsedBody = null;
+      }
+    }
+    calls.push({ url: full, method, body: parsedBody, rawBody, headers: (init && init.headers) || {} });
+
+    // 订阅写操作：PUT / refresh / import（import 的 body 是原始 YAML，不做 JSON 解析）
+    if (mockMode === 'subscription' || mockMode === 'subscription-error' || mockMode === 'subscription-slow') {
+      if (mockMode === 'subscription-slow') await sleep(120);
+      return mockSubscriptionResponse(full, method);
+    }
+
     if (mockMode === 'patch') {
       return new Response(
         JSON.stringify({ ok: true, message: 'mock 修改成功', reloadMs: 321, total: 7594, aligned: true, rule: { i: 1, type: 'DOMAIN-SUFFIX', value: 'x', target: 'DIRECT' } }),
@@ -234,6 +337,9 @@ const expose = `
   state, els,
   switchView, loadMainRules, renderMainTable, getFilteredMainRules,
   openMainRuleModal, submitMainRuleForm, deleteMainRule, alignMainTemplate,
+  loadSubscription, renderSubscriptionView, applySubscriptionState,
+  submitSubscriptionUrl, refreshSubscriptionProviders, onSubscriptionFileChange,
+  importSubscriptionFile, restoreSubscriptionUrl,
 };`;
 vm.runInContext(src + expose, context, { filename: 'app.js' });
 
@@ -358,6 +464,139 @@ if (!app || !app.state) {
   await app.alignMainTemplate();
   const alignCall = calls.find((c) => /\/api\/main-rules\/align$/.test(c.url));
   check('发出了 align 请求', !!alignCall, JSON.stringify(calls.map((c) => c.url)));
+
+  /* 10. 订阅视图：GET 走真实后端（只读验证契约） */
+  app.switchView('subscription');
+  check('切换后 view=subscription', app.state.view === 'subscription');
+  check('订阅 tab 高亮', el('#tab-sub').classList.contains('is-active'));
+  check('订阅视图显示、其他视图隐藏', el('#view-sub').hidden === false && el('#view-custom').hidden === true && el('#view-main').hidden === true);
+
+  for (let i = 0; i < 50 && !app.state.subscription.loaded && !app.state.subscription.error; i += 1) {
+    await sleep(100);
+  }
+  check('GET /api/subscription 加载成功', app.state.subscription.loaded === true, app.state.subscription.error);
+  const subStatus = app.state.subscription.status;
+  check('订阅 mode 契约合法', !!subStatus && (subStatus.mode === 'http' || subStatus.mode === 'file'), subStatus && subStatus.mode);
+  check('订阅 providers 为 3 个', !!subStatus && subStatus.providers.length === 3, String(subStatus && subStatus.providers.length));
+  check('provider 节点数 > 0', !!subStatus && subStatus.providers.some((p) => p.nodes > 0), JSON.stringify(subStatus && subStatus.providers.map((p) => p.nodes)));
+  check('状态卡渲染模式徽章', /URL 自动更新|本地文件/.test(el('#sub-mode-badge').textContent), el('#sub-mode-badge').textContent);
+  check('状态卡渲染脱敏 URL', String(el('#sub-url-masked').textContent).length > 0, el('#sub-url-masked').textContent);
+  check('更新间隔文案为「每 X 分钟/秒」', /每 \d+ (分钟|秒)/.test(el('#sub-interval').textContent), el('#sub-interval').textContent);
+  check('provider 列表渲染 3 行', (el('#sub-providers').innerHTML.match(/sub-provider-row/g) || []).length === 3, el('#sub-providers').innerHTML.slice(0, 120));
+  check('provider 更新时间 title 为绝对时间', /title="\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}"/.test(el('#sub-providers').innerHTML));
+  check('间隔下拉包含 30/60/180/360/720', ['30', '60', '180', '360', '720'].every((m) => el('#sub-interval-select').innerHTML.includes('value="' + m + '"')));
+  if (subStatus && subStatus.quota) {
+    check('套餐进度条已渲染', el('#sub-quota').hidden === false && String(el('#sub-quota-bar').style.width || '').indexOf('%') > 0, el('#sub-quota-bar').style.width);
+    check('套餐已用/总量文案', el('#sub-quota-used').textContent.includes('已用') && el('#sub-quota-total').textContent.includes('共'), el('#sub-quota-used').textContent + ' / ' + el('#sub-quota-total').textContent);
+    check('套餐到期日格式正确', /\d{4}-\d{2}-\d{2}/.test(el('#sub-quota-expire').textContent), el('#sub-quota-expire').textContent);
+  } else {
+    check('无套餐时隐藏配额块', el('#sub-quota').hidden === true);
+  }
+
+  // URL 显示 / 隐藏切换
+  const fire = (selector, type, ev) => (el(selector)._listeners[type] || []).forEach((fn) => fn(ev || {}));
+  el('#sub-url-input').type = 'password';
+  fire('#sub-url-toggle', 'click');
+  check('URL 显示切换为明文', el('#sub-url-input').type === 'text');
+  fire('#sub-url-toggle', 'click');
+  check('URL 再次点击恢复密码框', el('#sub-url-input').type === 'password');
+
+  /* 11. 保存订阅 URL（mock PUT） */
+  calls.length = 0;
+  mockMode = 'subscription';
+  el('#sub-url-input').value = 'https://example.com/sub.yaml';
+  el('#sub-interval-select').value = '180';
+  await withAutoConfirm(() => app.submitSubscriptionUrl({ preventDefault() {} }));
+  const putCall = calls.find((c) => c.method === 'PUT');
+  check('URL 保存发出 PUT /api/subscription', !!putCall && /\/api\/subscription$/.test(putCall.url), putCall ? putCall.url : JSON.stringify(calls.map((c) => c.url)));
+  check('PUT body 含 mode/url/interval', !!putCall && putCall.body.mode === 'http' && putCall.body.url === 'https://example.com/sub.yaml' && putCall.body.interval === 10800, putCall ? JSON.stringify(putCall.body) : '');
+  check('保存成功后清空 URL 输入框', el('#sub-url-input').value === '');
+  check('保存成功 toast 使用后端 message', (context.__toasts || []).some((m) => m.includes('mock 订阅已保存')), (context.__toasts || []).slice(-3).join(' | '));
+
+  /* 12. 留空 URL 保存 = 只改更新间隔（后端新行为） */
+  calls.length = 0;
+  el('#sub-url-input').value = '';
+  el('#sub-interval-select').value = '360';
+  await withAutoConfirm(() => app.submitSubscriptionUrl({ preventDefault() {} }));
+  const putNoUrl = calls.find((c) => c.method === 'PUT');
+  check('留空 URL 的 PUT 不带 url 字段', !!putNoUrl && putNoUrl.body.mode === 'http' && !Object.prototype.hasOwnProperty.call(putNoUrl.body, 'url'), putNoUrl ? JSON.stringify(putNoUrl.body) : '');
+  check('留空 URL 时 interval 正确（360 分钟）', !!putNoUrl && putNoUrl.body.interval === 21600, putNoUrl ? String(putNoUrl.body.interval) : '');
+
+  /* 13. 保存失败：页面内红色错误条（读后端 error） */
+  calls.length = 0;
+  mockMode = 'subscription-error';
+  el('#sub-url-input').value = 'https://bad.example/sub';
+  await withAutoConfirm(() => app.submitSubscriptionUrl({ preventDefault() {} }));
+  check('失败时显示页面内错误条', el('#sub-error').hidden === false && el('#sub-error-text').textContent.includes('当前不是 URL 模式'), el('#sub-error-text').textContent);
+  check('失败后保存按钮恢复可用', el('#sub-save-btn').disabled === false && el('#sub-save-btn').textContent === '保存并应用');
+
+  /* 14. 立即刷新订阅（mock POST refresh） */
+  calls.length = 0;
+  mockMode = 'subscription';
+  await app.refreshSubscriptionProviders();
+  check('刷新发出 POST /api/subscription/refresh', calls.some((c) => c.method === 'POST' && /\/api\/subscription\/refresh$/.test(c.url)), JSON.stringify(calls.map((c) => c.method + ' ' + c.url)));
+  check('刷新成功 toast', (context.__toasts || []).some((m) => m.includes('订阅已刷新')));
+
+  /* 15. 文件导入（mock，body 必须是原始 YAML） */
+  el('#sub-file-input').files = [{
+    name: 'nodes.yaml',
+    size: 128,
+    text: async () => 'proxies:\n  - name: n1\n    type: ss\n',
+  }];
+  await app.onSubscriptionFileChange();
+  check('选择文件后显示文件名+大小', el('#sub-file-info').textContent.includes('nodes.yaml') && /\d/.test(el('#sub-file-info').textContent), el('#sub-file-info').textContent);
+  check('选择文件后导入按钮可用', el('#sub-import-btn').disabled === false);
+  calls.length = 0;
+  await withAutoConfirm(() => app.importSubscriptionFile());
+  const impCall = calls.find((c) => /\/api\/subscription\/import/.test(c.url));
+  check('导入发出 POST import?keepAuto=0', !!impCall && /keepAuto=0/.test(impCall.url), impCall ? impCall.url : JSON.stringify(calls.map((c) => c.url)));
+  check('导入 body 是原始 YAML 文本', !!impCall && typeof impCall.rawBody === 'string' && impCall.rawBody.includes('proxies:'), impCall ? String(impCall.rawBody).slice(0, 40) : '');
+  check('导入 Content-Type 为 text/yaml', !!impCall && String((impCall.headers || {})['Content-Type'] || '').includes('text/yaml'), impCall ? JSON.stringify(impCall.headers) : '');
+  check('导入成功后清空文件选择、禁用按钮', el('#sub-file-input').value === '' && el('#sub-import-btn').disabled === true);
+
+  /* 15b. 勾选「导入后仍保持自动更新」→ keepAuto=1 */
+  el('#sub-file-input').files = [{
+    name: 'nodes2.yaml',
+    size: 64,
+    text: async () => 'proxies:\n  - name: n2\n    type: ss\n',
+  }];
+  await app.onSubscriptionFileChange();
+  el('#sub-keep-auto').checked = true;
+  calls.length = 0;
+  await withAutoConfirm(() => app.importSubscriptionFile());
+  const impKeep = calls.find((c) => /\/api\/subscription\/import/.test(c.url));
+  check('勾选保持自动更新时 keepAuto=1', !!impKeep && /keepAuto=1/.test(impKeep.url), impKeep ? impKeep.url : JSON.stringify(calls.map((c) => c.url)));
+  check('导入后清空 keepAuto 勾选', el('#sub-keep-auto').checked === false);
+
+  /* 16. file 模式：恢复按钮 / 套餐隐藏 / 引导回 URL 表单 */
+  app.applySubscriptionState(mockSubStatus('file', { canRestoreUrl: true }));
+  app.renderSubscriptionView();
+  check('file 模式显示恢复按钮', el('#sub-restore-btn').hidden === false);
+  check('canRestoreUrl=true 时恢复按钮可点', el('#sub-restore-btn').disabled === false);
+  check('file 模式隐藏套餐块', el('#sub-quota').hidden === true);
+  let urlFocused = false;
+  el('#sub-url-input').focus = () => { urlFocused = true; };
+  app.restoreSubscriptionUrl();
+  check('恢复按钮把焦点带回 URL 输入框', urlFocused === true);
+  check('恢复按钮提示重新填写地址', (context.__toasts || []).some((m) => m.includes('填写原来的订阅地址')));
+
+  app.applySubscriptionState(mockSubStatus('file', { canRestoreUrl: false }));
+  app.renderSubscriptionView();
+  check('canRestoreUrl=false 时恢复按钮禁用', el('#sub-restore-btn').hidden === false && el('#sub-restore-btn').disabled === true);
+
+  /* 17. 保存中 loading 态（mock 延迟 120ms） */
+  mockMode = 'subscription-slow';
+  calls.length = 0;
+  el('#sub-url-input').value = '';
+  el('#sub-interval-select').value = '60';
+  const slowTask = withAutoConfirm(() => app.submitSubscriptionUrl({ preventDefault() {} }));
+  for (let i = 0; i < 100 && app.state.subscription.busy !== 'save'; i += 1) {
+    await sleep(10);
+  }
+  check('保存中按钮进入 loading 态', el('#sub-save-btn').disabled === true && /保存中/.test(el('#sub-save-btn').textContent), el('#sub-save-btn').textContent);
+  check('保存中其他操作按钮禁用', el('#sub-refresh-btn').disabled === true && el('#sub-import-btn').disabled === true);
+  await slowTask;
+  check('保存完成后按钮恢复', el('#sub-save-btn').disabled === false && el('#sub-save-btn').textContent === '保存并应用');
 
   console.log('\n' + (failures === 0 ? '全部通过' : '失败 ' + failures + ' 项') + '（共 ' + checks + ' 项）');
   process.exit(failures === 0 ? 0 : 1);
