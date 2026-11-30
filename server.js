@@ -186,6 +186,22 @@ function serveStatic(req, res, urlPath) {
   fs.readFile(full, (err, data) => {
     if (err) return sendError(res, 404, '文件不存在：' + rel);
     const ext = path.extname(full).toLowerCase();
+    // 给 index.html 里的 css/js 带上文件修改时间作为版本号：
+    // 改了样式后普通刷新就能拿到新文件，不必手动强刷
+    if (rel === '/index.html') {
+      let html = data.toString('utf8');
+      for (const asset of ['style.css', 'app.js']) {
+        try {
+          const v = Math.floor(fs.statSync(path.join(PUBLIC_DIR, asset)).mtimeMs).toString(36);
+          html = html
+            .replace('href="./' + asset + '"', 'href="./' + asset + '?v=' + v + '"')
+            .replace('src="./' + asset + '"', 'src="./' + asset + '?v=' + v + '"');
+        } catch {
+          /* 文件不存在就保持原样 */
+        }
+      }
+      data = Buffer.from(html, 'utf8');
+    }
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
       'Content-Length': data.length,
