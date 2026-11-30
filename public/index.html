@@ -45,8 +45,13 @@
     </button>
   </nav>
 
-  <!-- 运行信息（三个视图共用，放在 tabs 之后、视图之前，切换时不跳动） -->
-  <section class="meta-strip panel" id="meta-strip" aria-label="运行信息"></section>
+  <!-- 运行信息（三个视图共用：卡片 + 卡片头） -->
+  <section class="panel card" id="meta-card" aria-label="运行信息">
+    <div class="card-head">
+      <h2>运行信息</h2>
+    </div>
+    <div class="meta-strip" id="meta-strip"></div>
+  </section>
 
   <!-- 数据目录不可用（例如 RULES_DATA_DIR 尚未创建）时的致命提示 -->
   <div class="banner banner-error" id="data-error" hidden>
@@ -64,7 +69,7 @@
     </div>
 
     <!-- 工具条 -->
-    <section class="toolbar" aria-label="规则筛选与操作">
+    <section class="toolbar" aria-label="自定义规则筛选">
       <div class="search-box">
         <span class="search-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="7" cy="7" r="4.6"></circle><path d="M10.5 10.5 14 14"></path></svg></span>
         <input type="search" id="search-input" placeholder="搜索值、备注或目标…" autocomplete="off" spellcheck="false" aria-label="搜索规则">
@@ -75,11 +80,17 @@
       <select id="filter-type" class="filter-select" aria-label="按类型筛选">
         <option value="">全部类型</option>
       </select>
-      <button type="button" class="btn btn-primary btn-small toolbar-btn" id="btn-add">＋ 新增规则</button>
     </section>
 
-    <!-- 规则表格 / 空状态 -->
-    <section class="panel table-panel" aria-label="自定义规则列表">
+    <!-- 规则卡片：卡片头 + 表格 + footer 统计 -->
+    <section class="panel card table-panel" aria-label="自定义规则列表">
+      <div class="card-head">
+        <h2>自定义规则</h2>
+        <div class="card-head-actions">
+          <span class="card-head-meta" id="custom-rule-count">共 0 条</span>
+          <button type="button" class="btn btn-primary btn-small" id="btn-add">＋ 新增规则</button>
+        </div>
+      </div>
       <div class="table-scroll" id="table-scroll">
         <table class="rules-table">
           <thead>
@@ -97,10 +108,8 @@
         </table>
       </div>
       <div class="state-box" id="table-state"></div>
+      <footer class="stats card-footer" id="stats" aria-label="规则统计"></footer>
     </section>
-
-    <!-- 底部统计 -->
-    <footer class="panel stats" id="stats" aria-label="规则统计"></footer>
   </div>
 
   <!-- ==================== 视图二：主配置规则（高危） ==================== -->
@@ -125,7 +134,7 @@
     </div>
 
     <!-- 工具条 -->
-    <section class="toolbar" aria-label="主配置规则筛选与操作">
+    <section class="toolbar" aria-label="主配置规则筛选">
       <div class="search-box">
         <span class="search-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="7" cy="7" r="4.6"></circle><path d="M10.5 10.5 14 14"></path></svg></span>
         <input type="search" id="main-search-input" placeholder="搜索值、目标或类型…" autocomplete="off" spellcheck="false" aria-label="搜索主配置规则">
@@ -136,11 +145,17 @@
       <select id="main-filter-type" class="filter-select" aria-label="按类型筛选主配置规则">
         <option value="">全部类型</option>
       </select>
-      <button type="button" class="btn btn-ghost btn-small toolbar-btn" id="btn-main-reload" title="重新读取主配置里的全部规则">↻ 重新加载</button>
     </section>
 
-    <!-- 主配置规则表格 / 空状态 -->
-    <section class="panel table-panel" aria-label="主配置规则列表">
+    <!-- 内置规则卡片：卡片头 + 表格 + footer 分页 -->
+    <section class="panel card table-panel" aria-label="主配置规则列表">
+      <div class="card-head">
+        <h2>内置规则</h2>
+        <div class="card-head-actions">
+          <span class="card-head-meta" id="main-rule-count">共 0 条</span>
+          <button type="button" class="btn btn-ghost btn-small" id="btn-main-reload" title="重新读取主配置里的全部规则">↻ 重新加载</button>
+        </div>
+      </div>
       <div class="table-scroll" id="main-table-scroll">
         <table class="rules-table main-rules-table">
           <thead>
@@ -156,21 +171,19 @@
         </table>
       </div>
       <div class="state-box" id="main-table-state"></div>
+      <footer class="stats card-footer main-stats" id="main-stats" hidden>
+        <div class="stats-counts">
+          <span class="stat"><span class="stat-num" id="main-stat-total">0</span><span class="stat-label">主配置规则</span></span>
+          <span class="stat"><span class="stat-num" id="main-stat-filtered">0</span><span class="stat-label">筛选后</span></span>
+          <span class="stat"><span class="stat-num dim" id="main-stat-page">1/1</span><span class="stat-label">页码</span></span>
+        </div>
+        <div class="pager">
+          <button type="button" class="btn btn-small btn-ghost" id="main-prev" disabled>上一页</button>
+          <span class="pager-page" id="main-page-indicator">第 1/1 页</span>
+          <button type="button" class="btn btn-small btn-ghost" id="main-next" disabled>下一页</button>
+        </div>
+      </footer>
     </section>
-
-    <!-- 底部摘要条（与自定义视图的 stats 同款结构，分页并入这里） -->
-    <footer class="panel stats main-stats" id="main-stats" hidden>
-      <div class="stats-counts">
-        <span class="stat"><span class="stat-num" id="main-stat-total">0</span><span class="stat-label">主配置规则</span></span>
-        <span class="stat"><span class="stat-num" id="main-stat-filtered">0</span><span class="stat-label">筛选后</span></span>
-        <span class="stat"><span class="stat-num dim" id="main-stat-page">1/1</span><span class="stat-label">页码</span></span>
-      </div>
-      <div class="pager">
-        <button type="button" class="btn btn-small btn-ghost" id="main-prev" disabled>上一页</button>
-        <span class="pager-page" id="main-page-indicator">第 1/1 页</span>
-        <button type="button" class="btn btn-small btn-ghost" id="main-next" disabled>下一页</button>
-      </div>
-    </footer>
   </div>
 
   <!-- ==================== 视图三：订阅 ==================== -->
@@ -191,16 +204,25 @@
 
       <div class="sub-grid">
         <!-- 订阅状态卡 -->
-        <section class="panel sub-card" aria-label="订阅状态">
-          <div class="sub-card-head">
+        <section class="panel card" aria-label="订阅状态">
+          <div class="card-head">
             <h2>订阅状态</h2>
             <span class="badge-mode is-http" id="sub-mode-badge">—</span>
           </div>
-          <dl class="sub-kv">
-            <div class="sub-kv-row"><dt>订阅地址</dt><dd class="mono" id="sub-url-masked">—</dd></div>
-            <div class="sub-kv-row"><dt>更新间隔</dt><dd id="sub-interval">—</dd></div>
-            <div class="sub-kv-row"><dt>配置文件</dt><dd class="mono sub-path" id="sub-config-path">—</dd></div>
-          </dl>
+          <div class="kv-grid">
+            <div class="kv-row">
+              <span class="kv-label">订阅地址</span>
+              <span class="kv-value mono" id="sub-url-masked">—</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-label">更新间隔</span>
+              <span class="kv-value"><select id="sub-interval-inline" class="select-inline" aria-label="更新间隔（修改后立即生效）"></select></span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-label">配置文件</span>
+              <span class="kv-value mono sub-path" id="sub-config-path">—</span>
+            </div>
+          </div>
           <div class="sub-quota" id="sub-quota" hidden>
             <div class="sub-quota-head">
               <span>套餐流量</span>
@@ -218,8 +240,8 @@
         </section>
 
         <!-- Provider 状态卡 -->
-        <section class="panel sub-card" aria-label="订阅 provider 状态">
-          <div class="sub-card-head">
+        <section class="panel card" aria-label="订阅 provider 状态">
+          <div class="card-head">
             <h2>Provider 状态</h2>
             <span class="sub-provider-hint">sub / sub-1x / sub-2x</span>
           </div>
@@ -230,8 +252,8 @@
 
       <div class="sub-grid">
         <!-- URL 表单 -->
-        <section class="panel sub-card" aria-label="订阅地址设置">
-          <div class="sub-card-head"><h2>订阅地址</h2></div>
+        <section class="panel card" aria-label="订阅地址设置">
+          <div class="card-head"><h2>订阅地址</h2></div>
           <form id="sub-url-form" novalidate autocomplete="off">
             <div class="form-row">
               <label class="form-label" for="sub-url-input">订阅 URL</label>
@@ -254,8 +276,8 @@
         </section>
 
         <!-- 文件导入 -->
-        <section class="panel sub-card" aria-label="导入 YAML 文件">
-          <div class="sub-card-head"><h2>导入 YAML 文件</h2></div>
+        <section class="panel card" aria-label="导入 YAML 文件">
+          <div class="card-head"><h2>导入 YAML 文件</h2></div>
           <div class="form-row">
             <label class="form-label" for="sub-file-input">选择 Clash 格式文件（.yaml / .yml / .txt / .conf）</label>
             <input type="file" id="sub-file-input" accept=".yaml,.yml,.txt,.conf">

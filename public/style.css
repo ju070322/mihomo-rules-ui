@@ -339,6 +339,58 @@ a {
   border-radius: var(--radius);
 }
 
+/* ---------------- 卡片：三个视图统一的一级块结构 ---------------- */
+
+.card {
+  margin-bottom: 12px;
+  padding: 14px 18px;
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.card-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text);
+}
+
+.card-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.card-head-meta {
+  font-size: 12px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.card-footer {
+  margin: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+
+/* 表格卡片：表格铺满，卡片头 / footer 各自控制左右内边距 */
+.card.table-panel {
+  padding: 0;
+}
+
+.card.table-panel > .card-head {
+  padding: 14px 18px 0;
+}
+
 .banner {
   display: flex;
   align-items: flex-start;
@@ -367,28 +419,31 @@ a {
 
 /* ---------------- 运行信息 ---------------- */
 
-.meta-strip {
+/* 行式 KV：运行信息与订阅状态卡共用同一套 .kv-* */
+.meta-strip,
+.kv-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(158px, 1fr));
-  gap: 14px 20px;
-  margin: 0 0 12px;
-  padding: 14px 18px;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 8px 24px;
 }
 
-.meta-item {
+.kv-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
 }
 
-.meta-label {
-  font-size: 11px;
-  letter-spacing: 0.06em;
+.kv-label {
+  font-size: 12px;
+  letter-spacing: 0.04em;
   color: var(--text-faint);
+  white-space: nowrap;
 }
 
-.meta-value {
+.kv-value {
+  min-width: 0;
   font-size: 12.5px;
   color: var(--text-dim);
   overflow: hidden;
@@ -396,17 +451,22 @@ a {
   white-space: nowrap;
 }
 
-.meta-value.mono {
+.kv-value.mono {
   font-family: var(--mono);
   font-size: 11.5px;
 }
 
-.meta-value.warn {
+.kv-value.warn {
   color: var(--warn);
 }
 
-.meta-value.ok {
+.kv-value.ok {
   color: var(--ok);
+}
+
+.kv-value.sub-path {
+  font-size: 11.5px;
+  color: var(--text-faint);
 }
 
 /* ---------------- 工具条 ---------------- */
@@ -416,7 +476,7 @@ a {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  margin: 16px 0 12px;
+  margin: 12px 0;
 }
 
 .search-box {
@@ -455,9 +515,6 @@ a {
   min-width: 132px;
 }
 
-.toolbar .toolbar-btn {
-  margin-left: auto;
-}
 
 /* 视图内第一个可见元素不带额外顶部 margin，保证三个 tab 切换时顶部间距一致 */
 .view > :first-child {
@@ -776,7 +833,7 @@ input::placeholder {
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  margin: 14px 0 30px;
+  margin: 0;
   padding: 14px 18px;
 }
 
@@ -1145,7 +1202,7 @@ body.modal-open {
   display: inline-flex;
   gap: 4px;
   padding: 4px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -1313,29 +1370,31 @@ input:disabled {
 .sub-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 14px;
+  gap: 12px;
   margin-bottom: 12px;
 }
 
-.sub-card {
-  /* 与 .meta-strip / .stats 使用同一内边距，保证三个视图卡片节奏一致 */
-  padding: 14px 18px;
+.sub-grid .card {
+  margin-bottom: 0;
 }
 
-.sub-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-
-.sub-card-head h2 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
+.select-inline {
+  width: auto;
+  max-width: 100%;
+  padding: 2px 26px 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background-color: var(--input-bg);
   color: var(--text);
-  letter-spacing: 0.02em;
+  font-size: 12.5px;
+  line-height: 1.4;
+  vertical-align: baseline;
+}
+
+.select-inline:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18);
 }
 
 .sub-provider-hint {
@@ -1366,47 +1425,6 @@ input:disabled {
   color: #60a5fa;
   background: rgba(96, 165, 250, 0.12);
   border-color: rgba(96, 165, 250, 0.38);
-}
-
-.sub-kv {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  margin: 0;
-}
-
-.sub-kv-row {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  min-width: 0;
-}
-
-.sub-kv-row dt {
-  flex: none;
-  width: 76px;
-  font-size: 12px;
-  color: var(--text-faint);
-}
-
-.sub-kv-row dd {
-  margin: 0;
-  min-width: 0;
-  font-size: 13px;
-  color: var(--text-dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sub-kv-row dd.mono {
-  font-family: var(--mono);
-  font-size: 12px;
-}
-
-.sub-kv-row dd.sub-path {
-  font-size: 11.5px;
-  color: var(--text-faint);
 }
 
 .sub-quota {
@@ -1590,13 +1608,13 @@ input[type="file"]:disabled {
 
 @media (max-width: 760px) {
   /* 手机没有 hover，路径被省略号截断后就再也看不到了：允许换行显示完整路径 */
-  .meta-value {
+  .kv-value {
     white-space: normal;
     word-break: break-all;
     overflow: visible;
   }
 
-  .meta-value.mono {
+  .kv-value.mono {
     line-height: 1.5;
   }
 
@@ -1624,15 +1642,14 @@ input[type="file"]:disabled {
     padding: 14px 12px 8px;
   }
 
-  .meta-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px 16px;
-    padding: 13px 14px;
+  .meta-strip,
+  .kv-grid {
+    grid-template-columns: 1fr;
+    gap: 12px 0;
   }
 
   .toolbar {
     gap: 8px;
-    margin: 0 0 12px;
   }
 
   .search-box {
@@ -1644,15 +1661,27 @@ input[type="file"]:disabled {
     min-width: 0;
   }
 
-  .toolbar .toolbar-btn {
-    flex: 1 1 100%;
-    margin-left: 0;
-  }
 
   /* 表格 → 卡片 */
-  .table-panel {
+  .card.table-panel {
     background: transparent;
     border: none;
+  }
+
+  .card.table-panel > .card-head {
+    padding: 0 0 12px;
+  }
+
+  .card.table-panel > .card-footer {
+    margin-top: 12px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+
+  /* 普通卡片在手机端左右内边距略收 */
+  .card {
+    padding: 13px 14px;
   }
 
   .table-scroll {
@@ -1749,7 +1778,7 @@ input[type="file"]:disabled {
   .stats {
     flex-direction: column;
     align-items: flex-start;
-    margin: 12px 0 22px;
+    margin: 0;
   }
 
   .stats-counts {
@@ -1835,13 +1864,8 @@ input[type="file"]:disabled {
     gap: 12px;
   }
 
-  .sub-card {
+  .sub-grid .card {
     padding: 13px 14px;
-  }
-
-  .sub-kv-row dd {
-    white-space: normal;
-    word-break: break-all;
   }
 
   .sub-url-input-wrap {

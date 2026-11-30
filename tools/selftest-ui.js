@@ -296,13 +296,13 @@ const sandboxFetch = async (input, init) => {
 };
 
 /* 二次确认弹窗：submit/delete 会先弹确认，测试里自动点「确定」 */
-async function withAutoConfirm(fn) {
+async function withAutoConfirm(fn, answer) {
   let resolved = false;
   const timer = (async () => {
     for (let i = 0; i < 100 && !resolved; i += 1) {
       await new Promise((r) => setTimeout(r, 20));
       if (typeof context.__app.state.confirmResolver === 'function') {
-        context.__app.state.confirmResolver(true);
+        context.__app.state.confirmResolver(answer !== false);
         resolved = true;
       }
     }
@@ -345,7 +345,7 @@ const expose = `
   openMainRuleModal, submitMainRuleForm, deleteMainRule, alignMainTemplate,
   loadSubscription, renderSubscriptionView, applySubscriptionState,
   submitSubscriptionUrl, refreshSubscriptionProviders, onSubscriptionFileChange,
-  importSubscriptionFile, restoreSubscriptionUrl,
+  importSubscriptionFile, restoreSubscriptionUrl, onSubscriptionInlineIntervalChange,
 };`;
 vm.runInContext(src + expose, context, { filename: 'app.js' });
 
@@ -371,6 +371,16 @@ if (!app || !app.state) {
   const firstViewPos = indexHtml.indexOf('id="view-custom"');
   check('meta-strip 位于 tabs 之后、三个视图之前', tabsPos >= 0 && metaPos > tabsPos && metaPos < firstViewPos, tabsPos + '/' + metaPos + '/' + firstViewPos);
   check('meta-strip 已渲染运行信息', el('#meta-strip').innerHTML.includes('主配置'), el('#meta-strip').innerHTML.slice(0, 80));
+  const customHtml = indexHtml.slice(indexHtml.indexOf('id="view-custom"'), indexHtml.indexOf('id="view-main"'));
+  const mainHtml = indexHtml.slice(indexHtml.indexOf('id="view-main"'), indexHtml.indexOf('id="view-sub"'));
+  const subHtml = indexHtml.slice(indexHtml.indexOf('id="view-sub"'));
+  check('三个视图都有 .card-head', /class="card-head"/.test(customHtml) && /class="card-head"/.test(mainHtml) && /class="card-head"/.test(subHtml));
+  check('订阅四个卡片都使用 .card-head', (subHtml.match(/class="card-head"/g) || []).length === 4, String((subHtml.match(/class="card-head"/g) || []).length));
+  check('运行信息已是带卡片头的卡片', /id="meta-card"[\s\S]*?<h2>运行信息<\/h2>[\s\S]*?id="meta-strip"/.test(indexHtml));
+  check('meta-strip 已改为行式 KV', /class="kv-row"/.test(el('#meta-strip').innerHTML) && /class="kv-label"/.test(el('#meta-strip').innerHTML) && /class="kv-value/.test(el('#meta-strip').innerHTML) && !/meta-item/.test(el('#meta-strip').innerHTML));
+  check('stats 已作为卡片 footer', (indexHtml.match(/class="stats card-footer/g) || []).length === 2, String((indexHtml.match(/class="stats card-footer/g) || []).length));
+  check('自定义卡片头显示条数', /共 \d+ 条/.test(el('#custom-rule-count').textContent), el('#custom-rule-count').textContent);
+  check('卡片头文案为 运行信息/自定义规则/内置规则', /<h2>运行信息<\/h2>/.test(indexHtml) && /<h2>自定义规则<\/h2>/.test(indexHtml) && /<h2>内置规则<\/h2>/.test(indexHtml));
 
   /* 2. 切到主配置视图并加载 7594 条 */
   app.switchView('main');
@@ -391,6 +401,7 @@ if (!app || !app.state) {
   check('loadMainRules 成功', app.state.main.loaded === true, app.state.main.error);
   check('主配置规则数 7594', app.state.main.total === 7594, String(app.state.main.total));
   check('aligned=true', app.state.main.aligned === true);
+  check('内置规则卡片头显示条数', el('#main-rule-count').textContent.includes('7594'), el('#main-rule-count').textContent);
 
   /* 3. 分页 */
   app.renderMainTable();
@@ -499,7 +510,9 @@ if (!app || !app.state) {
   check('provider 节点数 > 0', !!subStatus && subStatus.providers.some((p) => p.nodes > 0), JSON.stringify(subStatus && subStatus.providers.map((p) => p.nodes)));
   check('状态卡渲染模式徽章', /URL 自动更新|本地文件/.test(el('#sub-mode-badge').textContent), el('#sub-mode-badge').textContent);
   check('状态卡渲染脱敏 URL', String(el('#sub-url-masked').textContent).length > 0, el('#sub-url-masked').textContent);
-  check('更新间隔文案为「每 X 分钟/秒」', /每 \d+ (分钟|秒)/.test(el('#sub-interval').textContent), el('#sub-interval').textContent);
+  const inlineExpected = (subStatus.autoUpdate === false || subStatus.interval === 0) ? '0' : String(Math.round(subStatus.interval / 60));
+  check('状态卡 inline 间隔 select 存在且选中当前值', el('#sub-interval-inline').value === inlineExpected, el('#sub-interval-inline').value + ' vs ' + inlineExpected);
+  check('inline 间隔含 30/60/180/360/720 与「从不」', ['30', '60', '180', '360', '720', '0'].every((v) => el('#sub-interval-inline').innerHTML.includes('value="' + v + '"')));
   check('provider 列表渲染 3 行', (el('#sub-providers').innerHTML.match(/sub-provider-row/g) || []).length === 3, el('#sub-providers').innerHTML.slice(0, 120));
   check('provider 更新时间 title 为绝对时间', /title="\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}"/.test(el('#sub-providers').innerHTML));
   check('间隔下拉包含 30/60/180/360/720', ['30', '60', '180', '360', '720'].every((m) => el('#sub-interval-select').innerHTML.includes('value="' + m + '"')));
@@ -531,15 +544,46 @@ if (!app || !app.state) {
   check('PUT body 含 mode/url/interval', !!putCall && putCall.body.mode === 'http' && putCall.body.url === 'https://example.com/sub.yaml' && putCall.body.interval === 10800, putCall ? JSON.stringify(putCall.body) : '');
   check('保存成功后清空 URL 输入框', el('#sub-url-input').value === '');
   check('保存成功 toast 使用后端 message', (context.__toasts || []).some((m) => m.includes('mock 订阅已保存')), (context.__toasts || []).slice(-3).join(' | '));
+  check('表单保存后状态卡 inline 同步', el('#sub-interval-inline').value === '180', el('#sub-interval-inline').value);
+
+  /* 11b. 状态卡 inline 间隔：改动即 PUT */
+  calls.length = 0;
+  mockMode = 'subscription';
+  el('#sub-interval-inline').value = '30';
+  await withAutoConfirm(() => app.onSubscriptionInlineIntervalChange());
+  const putInline = calls.find((c) => c.method === 'PUT');
+  check('inline 间隔发出 PUT /api/subscription', !!putInline && /\/api\/subscription$/.test(putInline.url), putInline ? putInline.url : JSON.stringify(calls.map((c) => c.url)));
+  check('inline 间隔 PUT body 为 {mode,interval}', !!putInline && putInline.body.mode === 'http' && putInline.body.interval === 1800 && !Object.prototype.hasOwnProperty.call(putInline.body, 'url'), putInline ? JSON.stringify(putInline.body) : '');
+  check('inline 修改后两处间隔控件同步', el('#sub-interval-inline').value === '30' && el('#sub-interval-select').value === '30', el('#sub-interval-inline').value + '/' + el('#sub-interval-select').value);
+  check('inline 修改成功 toast 用后端 message', (context.__toasts || []).some((m) => m.includes('mock 订阅已保存')), (context.__toasts || []).slice(-3).join(' | '));
+
+  /* 11c. 取消 confirm：不发请求并恢复原值 */
+  const inlineBeforeCancel = el('#sub-interval-inline').value;
+  el('#sub-interval-inline').value = '0';
+  calls.length = 0;
+  await withAutoConfirm(() => app.onSubscriptionInlineIntervalChange(), false);
+  check('取消 inline 修改不发 PUT', calls.filter((c) => c.method === 'PUT').length === 0, JSON.stringify(calls.map((c) => c.method)));
+  check('取消 inline 修改恢复原值', el('#sub-interval-inline').value === inlineBeforeCancel, el('#sub-interval-inline').value + ' vs ' + inlineBeforeCancel);
+
+  /* 11d. inline 修改失败：红色错误条 + 恢复原值 */
+  const inlineBeforeError = el('#sub-interval-inline').value;
+  el('#sub-interval-inline').value = '720';
+  calls.length = 0;
+  mockMode = 'subscription-error';
+  await withAutoConfirm(() => app.onSubscriptionInlineIntervalChange());
+  check('inline 修改失败显示页面内错误条', el('#sub-error').hidden === false && el('#sub-error-text').textContent.includes('当前不是 URL 模式'), el('#sub-error-text').textContent);
+  check('inline 修改失败恢复原值', el('#sub-interval-inline').value === inlineBeforeError, el('#sub-interval-inline').value + ' vs ' + inlineBeforeError);
 
   /* 12. 留空 URL 保存 = 只改更新间隔（后端新行为） */
   calls.length = 0;
+  mockMode = 'subscription';
   el('#sub-url-input').value = '';
   el('#sub-interval-select').value = '360';
   await withAutoConfirm(() => app.submitSubscriptionUrl({ preventDefault() {} }));
   const putNoUrl = calls.find((c) => c.method === 'PUT');
   check('留空 URL 的 PUT 不带 url 字段', !!putNoUrl && putNoUrl.body.mode === 'http' && !Object.prototype.hasOwnProperty.call(putNoUrl.body, 'url'), putNoUrl ? JSON.stringify(putNoUrl.body) : '');
   check('留空 URL 时 interval 正确（360 分钟）', !!putNoUrl && putNoUrl.body.interval === 21600, putNoUrl ? String(putNoUrl.body.interval) : '');
+  check('表单改 360 分钟后 inline 同步', el('#sub-interval-inline').value === '360' && el('#sub-interval-select').value === '360', el('#sub-interval-inline').value + '/' + el('#sub-interval-select').value);
 
   /* 12b. 选择「从不」：PUT interval=0，状态卡显示从不自动更新 */
   calls.length = 0;
@@ -549,16 +593,16 @@ if (!app || !app.state) {
   await withAutoConfirm(() => app.submitSubscriptionUrl({ preventDefault() {} }));
   const putNever = calls.find((c) => c.method === 'PUT');
   check('选择从先后 PUT body.interval===0', !!putNever && putNever.body.interval === 0, putNever ? JSON.stringify(putNever.body) : '');
-  check('选择从先后状态卡显示「从不自动更新」', el('#sub-interval').textContent === '从不自动更新', el('#sub-interval').textContent);
+  check('选择从先后状态卡显示「从不自动更新」', el('#sub-interval-inline').value === '0' && el('#sub-interval-select').value === '0', el('#sub-interval-inline').value + '/' + el('#sub-interval-select').value);
   check('选择从先后 toast 使用后端 message', (context.__toasts || []).some((m) => m.includes('已关闭自动更新（可随时手动刷新）')), (context.__toasts || []).slice(-3).join(' | '));
   check('选择从先后下拉仍选中 value=0', el('#sub-interval-select').value === '0', el('#sub-interval-select').value);
   // autoUpdate=false 优先于 interval>0；interval=0 也视为从不
   app.applySubscriptionState(mockSubStatus('http', { interval: 3600, autoUpdate: false }));
   app.renderSubscriptionView();
-  check('autoUpdate=false 时即使 interval>0 也显示从不', el('#sub-interval').textContent === '从不自动更新', el('#sub-interval').textContent);
+  check('autoUpdate=false 时即使 interval>0 也显示从不', el('#sub-interval-inline').value === '0', el('#sub-interval-inline').value);
   app.applySubscriptionState(mockSubStatus('http', { interval: 0, autoUpdate: true }));
   app.renderSubscriptionView();
-  check('interval=0 时显示从不', el('#sub-interval').textContent === '从不自动更新', el('#sub-interval').textContent);
+  check('interval=0 时显示从不', el('#sub-interval-inline').value === '0', el('#sub-interval-inline').value);
 
   /* 13. 保存失败：页面内红色错误条（读后端 error） */
   calls.length = 0;

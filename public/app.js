@@ -66,14 +66,6 @@ function formatTraffic(bytes) {
   return String(parseFloat(value.toFixed(digits))) + ' ' + units[unit];
 }
 
-/** 订阅更新间隔：秒 → 「每 X 分钟」/「每 X 秒」 */
-function formatSubscriptionInterval(seconds) {
-  const n = Number(seconds);
-  if (!isFinite(n) || n <= 0) return '—';
-  if (n % 60 === 0) return '每 ' + Math.round(n / 60) + ' 分钟';
-  return '每 ' + Math.round(n) + ' 秒';
-}
-
 /** mihomo 的 updatedAt 带纳秒（如 .578785084Z），截断到毫秒后才能被 Date 稳定解析 */
 function normalizeIsoTime(text) {
   if (!text) return '';
@@ -487,8 +479,8 @@ function renderMeta() {
     els.installedWarning.hidden = true;
     els.btnBackups.textContent = '💾 备份';
     els.metaStrip.innerHTML =
-      '<div class="meta-item"><span class="meta-label">状态</span>' +
-      '<span class="meta-value ' + (state.error ? 'warn' : '') + '">' +
+      '<div class="kv-row"><span class="kv-label">状态</span>' +
+      '<span class="kv-value ' + (state.error ? 'warn' : '') + '">' +
       (state.error ? '加载失败' : '加载中…') + '</span></div>';
     updateApplyButton();
     return;
@@ -519,9 +511,9 @@ function renderMeta() {
     ['备份数量', backupCount + ' 个', ''],
   ];
   els.metaStrip.innerHTML = items.map((item) => {
-    return '<div class="meta-item">' +
-      '<span class="meta-label">' + item[0] + '</span>' +
-      '<span class="meta-value ' + item[2] + '" title="' + esc(item[1]) + '">' + esc(item[1]) + '</span>' +
+    return '<div class="kv-row">' +
+      '<span class="kv-label">' + item[0] + '</span>' +
+      '<span class="kv-value ' + item[2] + '" title="' + esc(item[1]) + '">' + esc(item[1]) + '</span>' +
       '</div>';
   }).join('');
 
@@ -663,11 +655,13 @@ function renderTableState(total, filteredCount) {
 function renderStats() {
   const data = state.data;
   if (!data) {
+    if (els.customRuleCount) els.customRuleCount.textContent = '共 0 条';
     els.stats.innerHTML = '<span class="stats-empty">暂无统计数据</span>';
     return;
   }
   const stats = data.stats;
   const total = stats.total || 0;
+  if (els.customRuleCount) els.customRuleCount.textContent = '共 ' + total + ' 条';
   const enabled = stats.enabled || 0;
   const disabled = Math.max(0, total - enabled);
   const byTarget = stats.byTarget && typeof stats.byTarget === 'object' ? stats.byTarget : {};
@@ -841,6 +835,7 @@ function renderMainTable() {
   const info = mainPageInfo();
   state.main.page = info.page;
   els.mainRulesBody.innerHTML = info.pageRules.map(mainRuleRowHtml).join('');
+  if (els.mainRuleCount) els.mainRuleCount.textContent = '共 ' + (state.main.total || 0) + ' 条';
 
   els.mainStatTotal.textContent = String(state.main.total || 0);
   els.mainStatFiltered.textContent = String(info.filtered.length);
@@ -1015,6 +1010,7 @@ function renderSubscriptionView() {
   renderSubscriptionStatus();
   renderSubscriptionProviders();
   buildSubscriptionIntervalOptions();
+  buildSubscriptionInlineInterval();
   updateSubscriptionFileInfo();
   updateSubscriptionControls();
 }
@@ -1046,9 +1042,7 @@ function renderSubscriptionStatus() {
 
   els.subUrlMasked.textContent = status.urlMasked || (status.urlConfigured ? '已配置（脱敏）' : '未配置');
   els.subUrlMasked.title = status.urlMasked || '';
-  // 模式徽章仍表示 http/file；频率单独显示（interval=0 或 autoUpdate=false 即「从不」）
-  const autoOff = status.autoUpdate === false || status.interval === 0;
-  els.subInterval.textContent = autoOff ? '从不自动更新' : formatSubscriptionInterval(status.interval);
+  // 模式徽章仍表示 http/file；频率由状态卡里的 inline select 直接展示和修改
   els.subConfigPath.textContent = status.configPath || '—';
   els.subConfigPath.title = status.configPath || '';
 
@@ -1123,6 +1117,17 @@ function subscriptionProviderRowHtml(provider) {
 }
 
 /** 更新间隔下拉：30/60/180/360/720 分钟 + 最后一项「从不（value=0）」 */
+/** 间隔选项 HTML：30/60/180/360/720 分钟 + 最后一项「从不（value=0）」 */
+function subscriptionIntervalOptionsHtml(selectedMinutes) {
+  const options = SUB_INTERVAL_MINUTES.slice();
+  if (selectedMinutes > 0 && options.indexOf(selectedMinutes) === -1) options.push(selectedMinutes);
+  options.sort(function (a, b) { return a - b; });
+  return options.map(function (minutes) {
+    return '<option value="' + minutes + '">每 ' + minutes + ' 分钟</option>';
+  }).join('') + '<option value="0">从不（不自动更新）</option>';
+}
+
+/** 下方表单的间隔下拉：保留用户当前选择；未选择时读 status */
 function buildSubscriptionIntervalOptions() {
   const status = state.subscription.status;
   const autoOff = !!(status && (status.autoUpdate === false || status.interval === 0));
@@ -1138,16 +1143,17 @@ function buildSubscriptionIntervalOptions() {
   } else {
     selected = status ? Math.round(status.interval / 60) : 60;
   }
-
-  const options = SUB_INTERVAL_MINUTES.slice();
-  if (selected > 0 && options.indexOf(selected) === -1) options.push(selected);
-  options.sort(function (a, b) { return a - b; });
-  if (selected > 0 && options.indexOf(selected) === -1) selected = options[0];
-
-  els.subIntervalSelect.innerHTML = options.map(function (minutes) {
-    return '<option value="' + minutes + '">每 ' + minutes + ' 分钟</option>';
-  }).join('') + '<option value="0">从不（不自动更新）</option>';
+  els.subIntervalSelect.innerHTML = subscriptionIntervalOptionsHtml(selected);
   els.subIntervalSelect.value = String(selected);
+}
+
+/** 状态卡里的 inline 间隔下拉：始终读已生效的 status（它就是当前值） */
+function buildSubscriptionInlineInterval() {
+  const status = state.subscription.status;
+  const autoOff = !!(status && (status.autoUpdate === false || status.interval === 0));
+  const selected = autoOff ? 0 : (status ? Math.round(status.interval / 60) : 60);
+  els.subIntervalInline.innerHTML = subscriptionIntervalOptionsHtml(selected);
+  els.subIntervalInline.value = String(selected);
 }
 
 /** 已选择文件的信息：文件名 + 大小 */
@@ -1176,6 +1182,7 @@ function updateSubscriptionControls() {
   els.subUrlInput.disabled = !!busy;
   els.subUrlToggle.disabled = !!busy;
   els.subIntervalSelect.disabled = !!busy;
+  els.subIntervalInline.disabled = !!busy;
   els.subFileInput.disabled = !!busy;
   els.subKeepAuto.disabled = !!busy;
 
@@ -2134,6 +2141,57 @@ async function submitSubscriptionUrl(event) {
   }
 }
 
+/** 状态卡 inline 间隔：改动即 confirm → PUT {mode:"http", interval}；取消/失败恢复原值 */
+async function onSubscriptionInlineIntervalChange() {
+  const sub = state.subscription;
+  const status = sub.status;
+  if (!status || sub.busy) {
+    buildSubscriptionInlineInterval();
+    return;
+  }
+
+  const rawValue = els.subIntervalInline.value;
+  const minutes = rawValue === '' ? 60 : Number(rawValue);
+  const safeMinutes = isFinite(minutes) && minutes >= 0 ? minutes : 60;
+  const interval = safeMinutes * 60;
+  const currentInterval = status.autoUpdate === false || status.interval === 0 ? 0 : status.interval;
+  if (interval === currentInterval) {
+    buildSubscriptionInlineInterval();
+    return;
+  }
+
+  hideSubscriptionError();
+  const intervalLabel = interval === 0 ? '从不自动更新（需要时手动刷新）' : '每 ' + safeMinutes + ' 分钟';
+  const confirmed = await confirmDialog({
+    title: '修改自动更新间隔',
+    message: '保存后会重写 mihomo 的 proxy-providers 配置并重载，期间代理可能短暂闪断（几秒）。\n\n更新间隔：' + intervalLabel,
+    okText: '保存并应用',
+  });
+  if (!confirmed) {
+    buildSubscriptionInlineInterval(); // 取消：恢复原值
+    return;
+  }
+
+  sub.busy = 'save';
+  updateSubscriptionControls();
+  try {
+    const res = await request('/api/subscription', { method: 'PUT', body: { mode: 'http', interval: interval } });
+    if (res && res.state) applySubscriptionState(res.state);
+    else await loadSubscription();
+    sub.loaded = true;
+    sub.busy = '';
+    els.subIntervalSelect.value = ''; // 下方表单同步到新 status
+    renderSubscriptionView();
+    toast((res && res.message) || ('更新间隔已保存：' + intervalLabel), 'success', 5000);
+    refreshState(false);
+  } catch (err) {
+    sub.busy = '';
+    sub.error = err && err.message ? err.message : '更新间隔保存失败';
+    renderSubscriptionView(); // render 会用旧 status 恢复 inline 原值
+    toast(sub.error, 'error', 5000);
+  }
+}
+
 /** 立即刷新订阅 provider（POST /api/subscription/refresh） */
 async function refreshSubscriptionProviders() {
   const sub = state.subscription;
@@ -2362,6 +2420,7 @@ function bindEvents() {
   els.subUrlToggle.addEventListener('click', function () {
     setSubscriptionUrlVisible(els.subUrlInput.type !== 'text');
   });
+  els.subIntervalInline.addEventListener('change', onSubscriptionInlineIntervalChange);
   els.subRefreshBtn.addEventListener('click', refreshSubscriptionProviders);
   els.subRestoreBtn.addEventListener('click', restoreSubscriptionUrl);
   els.subFileInput.addEventListener('change', onSubscriptionFileChange);
@@ -2475,6 +2534,7 @@ function cacheElements() {
   els.rulesBody = $('#rules-body');
   els.tableState = $('#table-state');
   els.stats = $('#stats');
+  els.customRuleCount = $('#custom-rule-count');
 
   // 主配置规则视图
   els.mainRiskBanner = $('#main-risk-banner');
@@ -2491,6 +2551,7 @@ function cacheElements() {
   els.mainRulesBody = $('#main-rules-body');
   els.mainTableState = $('#main-table-state');
   els.mainPagination = $('#main-stats');
+  els.mainRuleCount = $('#main-rule-count');
   els.mainStatTotal = $('#main-stat-total');
   els.mainStatFiltered = $('#main-stat-filtered');
   els.mainStatPage = $('#main-stat-page');
@@ -2505,7 +2566,7 @@ function cacheElements() {
   els.subContent = $('#sub-content');
   els.subModeBadge = $('#sub-mode-badge');
   els.subUrlMasked = $('#sub-url-masked');
-  els.subInterval = $('#sub-interval');
+  els.subIntervalInline = $('#sub-interval-inline');
   els.subConfigPath = $('#sub-config-path');
   els.subQuota = $('#sub-quota');
   els.subQuotaBar = $('#sub-quota-bar');
